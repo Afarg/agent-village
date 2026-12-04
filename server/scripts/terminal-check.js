@@ -182,7 +182,7 @@ async function main() {
   conn.ws.send(JSON.stringify({ t: "resize", cols: 90, rows: 25 }));
   conn.ws.send(JSON.stringify({ t: "in", d: `echo ${marker}\r` }));
   const echoed = await waitFor(() => (out.match(new RegExp(marker, "g")) || []).length >= 2, 10000);
-  check("typed command runs and its output streams back", echoed);
+  check("typed command runs and its output streams back", echoed, echoed ? "" : `output so far (${out.length} chars): ${JSON.stringify(out.slice(-600))}`);
 
   const second = await wsOpen(id, good);
   let replay2 = "";
