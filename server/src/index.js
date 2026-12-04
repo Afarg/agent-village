@@ -29,6 +29,9 @@ const projectRegistry = require("./lib/projectRegistry");
 const { readConfigOverview } = require("./lib/configOverview");
 const hookSetup = require("./lib/hookSetup");
 const villageSettings = require("./lib/villageSettings");
+const { WebSocketServer } = require("ws");
+const { createGuard } = require("./lib/accessGuard");
+const terminals = require("./lib/terminalManager");
 
 // See docs/design/04-multi-project-integration.md for the install-root vs.
 // target-root split this implements.
@@ -56,6 +59,14 @@ const PORT = process.env.PORT || 4173;
 // now repoint the server at another registered folder, so it must not be
 // reachable from the LAN. HOST=0.0.0.0 restores the old behavior explicitly.
 const HOST = process.env.HOST || "127.0.0.1";
+
+// Host/Origin/token checks (docs/design/17-dashboard-terminal.md §8). The token
+// file lives next to the project registry (git-ignored .agent-village/).
+const guard = createGuard({
+  port: PORT,
+  bindHost: HOST,
+  tokenFile: process.env.AGENT_VILLAGE_TOKEN_FILE || path.join(INSTALL_ROOT, ".agent-village", "access-token.json"),
+});
 
 // AGENT_VILLAGE_REGISTRY_FILE exists for tests, so they never touch the real list.
 projectRegistry.init(process.env.AGENT_VILLAGE_REGISTRY_FILE || path.join(INSTALL_ROOT, ".agent-village", "projects.json"));
@@ -426,6 +437,8 @@ startWatchers();
 // ---- http app -------------------------------------------------
 const app = express();
 const upload = multer({ storage: multer.memoryStorage() });
+app.use(guard.hostGuard);
+app.use(guard.tokenBootstrap);
 app.use(express.json());
 
 app.get("/api/snapshot", (req, res) => {
@@ -1024,7 +1037,131 @@ app.post("/api/projects/switch", async (req, res) => {
   }
 });
 
+
+// ---- embedded terminal (docs/design/17-dashboard-terminal.md) ----------------------------------------------
+// The on/off switch belongs to this installation, not to a project: it decides
+// whether this PC's dashboard may run programs at all (§8.1, off by default).
+const TERMINAL_SETTINGS_FILE = process.env.AGENT_VILLAGE_TERMINAL_SETTINGS_FILE || path.join(INSTALL_ROOT, ".agent-village", "terminal.json");
+
+function terminalEnabled() {
+  try {
+    return JSON.parse(fs.readFileSync(TERMINAL_SETTINGS_FILE, "utf8")).enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+function setTerminalEnabled(enabled) {
+  fs.mkdirSync(path.dirname(TERMINAL_SETTINGS_FILE), { recursive: true });
+  fs.writeFileSync(TERMINAL_SETTINGS_FILE, JSON.stringify({ enabled: !!enabled }, null, 2) + "\n", "utf8");
+}
+
+// What the page needs to decide what to show. Safe to answer without a token:
+// it reveals no terminal contents, only whether the feature can be used.
+function terminalStatus(req) {
+  const denied = guard.checkTerminalAccess(req, { requireOrigin: false });
+  return {
+    enabled: terminalEnabled(),
+    available: terminals.available(),
+    loadError: terminals.available() ? null : terminals.loadError(),
+    access: denied ? denied.reason : "ok",
+    accessMessage: denied ? denied.message : null,
+    platform: terminals.platform,
+    shellLabel: terminals.shellLabel(),
+    maxLive: terminals.MAX_LIVE,
+  };
+}
+
+// Mutating or content-revealing calls: token + Origin + Host, and the feature on.
+function terminalGate(req, res, { requireOrigin = true, requireEnabled = true } = {}) {
+  const denied = guard.checkTerminalAccess(req, { requireOrigin });
+  if (denied) {
+    res.status(denied.status).json({ error: denied.message, reason: denied.reason });
+    return false;
+  }
+  if (requireEnabled && !terminalEnabled()) {
+    res.status(403).json({ error: "ターミナル機能は OFF です", reason: "disabled" });
+    return false;
+  }
+  return true;
+}
+
+app.get("/api/terminal/status", (req, res) => {
+  res.json(terminalStatus(req));
+});
+
+app.put("/api/terminal/settings", (req, res) => {
+  if (!req.is("application/json")) return res.status(415).json({ error: "JSON で送ってください" });
+  if (!terminalGate(req, res, { requireEnabled: false })) return;
+  const enabled = req.body && req.body.enabled;
+  if (typeof enabled !== "boolean") return res.status(400).json({ error: "enabled は true/false で指定してください" });
+  try {
+    setTerminalEnabled(enabled);
+  } catch (err) {
+    return res.status(500).json({ error: `設定を保存できませんでした: ${err.message}` });
+  }
+  res.json(terminalStatus(req));
+});
+
+app.get("/api/terminals", (req, res) => {
+  if (!terminalGate(req, res, { requireOrigin: false })) return;
+  res.json({ terminals: terminals.list(TARGET_ROOT, projectRegistry.samePath) });
+});
+
+app.post("/api/terminals", (req, res) => {
+  if (!req.is("application/json")) return res.status(415).json({ error: "JSON で送ってください" });
+  if (!terminalGate(req, res)) return;
+  const { kind, mode, cols, rows } = req.body || {};
+  const result = terminals.create({ root: TARGET_ROOT, kind, mode, cols, rows });
+  if (result.error) return res.status(result.error === "too-many" ? 429 : 400).json({ error: result.message, reason: result.error });
+  res.json(result);
+});
+
+app.patch("/api/terminals/:id", (req, res) => {
+  if (!req.is("application/json")) return res.status(415).json({ error: "JSON で送ってください" });
+  if (!terminalGate(req, res)) return;
+  const info = terminals.rename(req.params.id, req.body && req.body.title);
+  if (!info) return res.status(404).json({ error: "そのターミナルはありません" });
+  res.json({ terminal: info });
+});
+
+// Turning the feature off is always allowed (stopping things is never a risk),
+// so DELETE does not require the feature to be on.
+app.delete("/api/terminals/:id", (req, res) => {
+  if (!terminalGate(req, res, { requireEnabled: false })) return;
+  if (!terminals.remove(req.params.id)) return res.status(404).json({ error: "そのターミナルはありません" });
+  res.json({ ok: true });
+});
+
+app.delete("/api/terminals", (req, res) => {
+  if (!terminalGate(req, res, { requireEnabled: false })) return;
+  // ?scope=all stops every project's terminals; otherwise only this project's.
+  const matches = req.query.scope === "all" ? () => true : projectRegistry.samePath;
+  let n = 0;
+  for (const t of terminals.list(TARGET_ROOT, matches)) {
+    if (terminals.remove(t.id)) n++;
+  }
+  res.json({ ok: true, stopped: n });
+});
+
 app.use("/assets/custom", (req, res, next) => customAssetStatic(req, res, next));
+// xterm.js is served from node_modules, not a CDN, so the terminal works
+// offline and without a third-party site (§4.1).
+const XTERM_DIRS = {
+  xterm: ["@xterm", "xterm"],
+  "addon-fit": ["@xterm", "addon-fit"],
+  "addon-web-links": ["@xterm", "addon-web-links"],
+  "addon-unicode11": ["@xterm", "addon-unicode11"],
+};
+for (const [name, parts] of Object.entries(XTERM_DIRS)) {
+  let dir = null;
+  try {
+    dir = path.dirname(require.resolve(`${parts.join("/")}/package.json`));
+  } catch {
+    console.warn(`[startup] ${parts.join("/")} is not installed; the terminal panel will not load`);
+  }
+  if (dir) app.use(`/vendor/${name}`, express.static(dir, { index: false }));
+}
 app.use(express.static(PUBLIC_DIR));
 
 // Only opened when launched through the `agent-village` CLI (bin/agent-village.js
@@ -1037,7 +1174,7 @@ function openBrowser(url) {
   });
 }
 
-app.listen(PORT, HOST, () => {
+const server = app.listen(PORT, HOST, () => {
   console.log(`Agent Village server listening on http://localhost:${PORT}${HOST === "127.0.0.1" ? "" : ` (host ${HOST})`}`);
   console.log(`  target project:      ${TARGET_ROOT}`);
   console.log(`  watching definitions: ${AGENTS_DEF_DIR}`);
@@ -1047,5 +1184,38 @@ app.listen(PORT, HOST, () => {
   console.log(`  rooms config:         ${ROOMS_FILE}${roomsFileWasCreated ? " (created from template)" : ""}`);
   console.log(`  agents loaded:        ${Object.keys(defs).length} (${Object.keys(defs).join(", ") || "none"})`);
 
-  if (process.env.AGENT_VILLAGE_AUTO_OPEN === "1") openBrowser(`http://localhost:${PORT}`);
+  console.log("");
+  console.log(`  ターミナルも使うときは、この URL で開いてください（一度開けば 30 日間は不要）:`);
+  console.log(`    ${guard.urlWithToken(`http://localhost:${PORT}`)}`);
+
+  if (process.env.AGENT_VILLAGE_AUTO_OPEN === "1") openBrowser(guard.urlWithToken(`http://localhost:${PORT}`));
 });
+
+// WebSocket for the terminal panel (§5): same port as the HTTP server.
+const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+server.on("upgrade", (req, socket, head) => {
+  const url = new URL(req.url, "http://localhost");
+  const reject = (code, text) => {
+    socket.write(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    socket.destroy();
+  };
+  if (url.pathname !== "/api/terminal") return reject(404, "Not Found");
+  // WebSockets are exempt from the same-origin policy, so a missing Origin is a refusal here.
+  if (guard.checkTerminalAccess(req, { requireOrigin: true })) return reject(403, "Forbidden");
+  if (!terminalEnabled()) return reject(403, "Forbidden");
+  const t = terminals.get(url.searchParams.get("id") || "");
+  if (!t || !projectRegistry.samePath(t.root, TARGET_ROOT)) return reject(404, "Not Found");
+  wss.handleUpgrade(req, socket, head, (ws) => terminals.attach(t, ws));
+});
+
+// Never leave claude/shell processes behind when the dashboard stops (§6.3, §10).
+process.on("exit", () => terminals.killAllSync());
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(sig, () => process.exit(0));
+}
+// For server/scripts/terminal-check.js: Windows can't deliver SIGTERM to a child,
+// so the check closes stdin to ask for the same clean exit.
+if (process.env.AGENT_VILLAGE_EXIT_ON_STDIN_END === "1") {
+  process.stdin.on("end", () => process.exit(0));
+  process.stdin.resume();
+}

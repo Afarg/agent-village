@@ -1,0 +1,35 @@
+# Embedded terminal checks on Windows and macOS — docs/design/17-dashboard-terminal.md §9, §11.
+# macOS can't be tested by hand (no Mac available), so this is where the macOS
+# code paths (login shell, process-group stop, node-pty prebuilds) are exercised.
+name: terminal-check
+
+on:
+  push:
+    paths:
+      - "server/**"
+      - "public/js/terminal.js"
+      - "public/js/dock.js"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/terminal-check.yml"
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      # Security refusals, shell start/input/replay/stop, and no leftover
+      # processes after the server exits. `claude` is not installed on CI, so
+      # the --claude part is only run by hand on a developer machine.
+      - run: node server/scripts/terminal-check.js

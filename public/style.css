@@ -516,8 +516,17 @@ body {
   display: none;
 }
 
+#office-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 #game-container {
   flex: 1;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -531,16 +540,420 @@ body {
   box-shadow: 0 0 0 1px var(--wood-300), 0 6px 24px rgba(0, 0, 0, 0.45);
 }
 
-#hud-sidebar {
-  width: 380px;
-  flex: 0 0 380px;
-  background: var(--wood-800);
-  border-left: 3px solid var(--wood-500);
-  padding: 12px;
-  overflow-y: auto;
+/* ---- dock: movable tabs (docs/design/17-dashboard-terminal.md §7.2) ---- */
+.dock-area {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  background: var(--wood-800);
+}
+
+.dock-area[hidden] {
+  display: none;
+}
+
+#hud-sidebar {
+  flex: 0 0 380px;
+  width: 380px;
+}
+
+#dock-bottom {
+  flex: none;
+  height: 280px;
+}
+
+.dock-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.dock-body:has(> .term-panel:not([hidden])) {
+  padding: 0;
+  overflow: hidden;
+}
+
+.dock-tabs {
+  position: relative;
+  margin: 8px 8px 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+#dock-bottom .dock-tabs {
+  margin: 6px 8px 4px;
+}
+
+.dock-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.dock-tab.term {
+  flex: 0 0 auto;
+  font-family: inherit;
+}
+
+.dock-tab-close {
+  margin-left: 2px;
+  padding: 0 4px;
+  border-radius: 4px;
+  opacity: 0.65;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.dock-tab-close:hover {
+  opacity: 1;
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.dock-tab.dock-dragging-tab {
+  opacity: 0.35;
+}
+
+.dock-add {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 15px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+
+.dock-add:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.dock-insert {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.dock-split {
+  flex: none;
+  background: var(--wood-500);
+  touch-action: none;
+}
+
+.dock-split[hidden] {
+  display: none;
+}
+
+.dock-split-x {
+  width: 4px;
+  cursor: ew-resize;
+}
+
+.dock-split-y {
+  height: 4px;
+  cursor: ns-resize;
+}
+
+.dock-split:hover,
+body.dock-resizing-x .dock-split-x,
+body.dock-resizing-y .dock-split-y {
+  background: var(--wood-300);
+}
+
+body.dock-resizing-x,
+body.dock-resizing-y,
+body.dock-dragging {
+  user-select: none;
+}
+
+body.dock-resizing-x {
+  cursor: ew-resize;
+}
+
+body.dock-resizing-y {
+  cursor: ns-resize;
+}
+
+body.dock-dragging {
+  cursor: grabbing;
+}
+
+/* empty areas show up only while a tab is being dragged */
+.dock-area.dock-drop-ghost {
+  display: flex;
+  border: 2px dashed var(--accent);
+  background: rgba(232, 163, 61, 0.08);
+}
+
+.dock-area.dock-drop-ghost .dock-tabs,
+.dock-area.dock-drop-ghost .dock-body {
+  display: none;
+}
+
+.dock-area.dock-drop-ghost::after {
+  content: "ここにドロップ";
+  margin: auto;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+#hud-sidebar.dock-drop-ghost {
+  flex: 0 0 160px;
+  width: 160px !important;
+}
+
+#dock-bottom.dock-drop-ghost {
+  height: 90px !important;
+}
+
+.dock-area.dock-over {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.dock-ghost {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  transform: translate(12px, 12px);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--wood-900);
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.dock-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 220px;
+  max-width: 360px;
+  padding: 4px;
+  border: 1px solid var(--wood-500);
+  border-radius: 8px;
+  background: var(--wood-800);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+}
+
+.dock-menu button {
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+
+.dock-menu button:hover,
+.dock-menu button:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.dock-menu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 2px;
+}
+
+.dock-menu-note {
+  margin: 6px 8px;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+/* ---- terminal panels (docs/design/17-dashboard-terminal.md) ---- */
+/* the header is already full at common widths: show only the icon (title/aria carry the name) */
+@media (max-width: 1800px) {
+  .term-label {
+    display: none;
+  }
+}
+
+.term-btn.off {
+  opacity: 0.7;
+}
+
+.term-panel {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #14100c;
+  gap: 0;
+}
+
+.term-host {
+  position: absolute;
+  inset: 6px 4px 4px 10px;
+}
+
+.term-host .xterm {
+  height: 100%;
+}
+
+.term-narrow {
+  position: absolute;
+  right: 18px;
+  top: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.term-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(20, 16, 12, 0.72);
+}
+
+.term-overlay[hidden] {
+  display: none;
+}
+
+.term-overlay-box {
+  max-width: 420px;
+  padding: 14px 18px;
+  border: 1px solid var(--wood-500);
+  border-radius: 8px;
+  background: var(--wood-800);
+  line-height: 1.6;
+}
+
+.term-overlay-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.term-dialog {
+  width: min(560px, calc(100vw - 32px));
+  padding: 0;
+  border: 2px solid var(--wood-500);
+  border-radius: 10px;
+  background: var(--wood-800);
+  color: var(--text);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+}
+
+.term-dialog::backdrop {
+  background: rgba(20, 12, 7, 0.6);
+}
+
+.term-dialog-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+}
+
+.term-dialog h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.term-dialog-body {
+  line-height: 1.7;
+}
+
+.term-dialog-body p,
+.term-dialog-body ul {
+  margin: 0 0 8px;
+}
+
+.term-dialog-hint {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.term-dialog-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.term-dialog-input {
+  font: inherit;
+  padding: 7px 10px;
+  border: 1px solid var(--wood-500);
+  border-radius: 6px;
+  background: var(--inset);
+  color: var(--text);
+}
+
+.term-dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.term-dialog .btn.primary {
+  background: var(--accent);
+  color: var(--wood-900);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
+.term-dialog .btn.danger.primary {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.term-dialog .btn.danger:not(.primary) {
+  color: #f0a090;
+}
+
+.term-dialog .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.term-quit-list {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+
+.term-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 1001;
+  max-width: min(640px, calc(100vw - 32px));
+  padding: 10px 16px;
+  border: 1px solid var(--wood-500);
+  border-radius: 8px;
+  background: var(--wood-800);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.term-toast[hidden] {
+  display: none;
 }
 
 #hud-sidebar h2 {
@@ -552,6 +965,7 @@ body {
 
 /* ---- tabs ---- */
 #tab-bar,
+.dock-tabs,
 #view-switcher {
   display: flex;
   gap: 4px;
@@ -2118,6 +2532,7 @@ button.sum-stale {
 
 .setup-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 0 16px;
   border-bottom: 1px solid var(--line);
@@ -2195,6 +2610,17 @@ button.sum-stale {
 .setup-table th {
   color: var(--text-muted);
   font-weight: 400;
+}
+
+.setup-term-table td:first-child {
+  width: 11em;
+  white-space: nowrap;
+}
+
+details.setup-sec > summary {
+  cursor: pointer;
+  color: var(--wood-100);
+  font-weight: 700;
 }
 
 .setup-state {

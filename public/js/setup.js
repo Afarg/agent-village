@@ -1,8 +1,10 @@
 // 「導入のやり方」モーダル（docs/design/15-setup-guide-and-glossary.md §3）。
 // ① フックの導入: 状態の表示と、ボタンでの自動設定・解除（GET/POST /api/setup/hooks）。
 // ② エージェントキャラの導入: 見た目を作って差し替えるまでの手順の案内。
+// ③ Claude Code をここで使う: ダッシュボード内ターミナルの状態と手順（docs/design/17-dashboard-terminal.md §15）。
 // フックの必須の合図がそろっていないプロジェクトを開いたときは、自動で開く。
 
+import { showTab } from "./dock.js";
 import { store } from "./store.js";
 import { term } from "./glossary.js";
 
@@ -18,6 +20,8 @@ let status = null;
 let target = "local";
 let pending = null; // { action, target, preview }
 let message = "";
+let termStatus = null; // GET /api/terminal/status
+let termError = "";
 
 function escapeHtml(str) {
   return String(str ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -216,6 +220,99 @@ uvicorn app.main:app --reload</pre>
     <div class="setup-actions"><button class="btn btn-primary" type="button" data-setup-do="open-agents">エージェント一覧を開く</button></div>`;
 }
 
+// --------------------------------------------------------- terminal tab ---
+async function fetchTermStatus() {
+  try {
+    const res = await fetch("/api/terminal/status");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    termStatus = await res.json();
+    termError = "";
+  } catch (err) {
+    termStatus = null;
+    termError = err.message;
+  }
+}
+
+function termRows() {
+  const t = termStatus;
+  const ok = (s) => `<span class="cfg-state ok">${s}</span>`;
+  const ng = (s) => `<span class="cfg-state err">${s}</span>`;
+  const off = (s) => `<span class="cfg-state off">${s}</span>`;
+  const rows = [];
+  rows.push([
+    "ターミナルの部品",
+    t.available
+      ? ok("読み込み済み")
+      : `${ng("使えません")}<span class="cfg-meta">${escapeHtml(t.loadError || "")}<br />Agent Village のフォルダで ${code("npm install")} を実行してから、起動し直してください</span>`,
+  ]);
+  let access;
+  if (t.access === "ok") access = ok("確認済み");
+  else if (t.access === "no-token")
+    access = `${ng("合言葉（トークン）がありません")}<span class="cfg-meta">${code("npm start")} の起動ログの最後に出る ${code(`${location.origin}/?token=...`)} を開き直してください。一度開けば、30 日間はこのままの URL で使えます</span>`;
+  else access = `${ng("使えません")}<span class="cfg-meta">${escapeHtml(t.accessMessage || t.access)}</span>`;
+  rows.push(["この画面からの接続", access]);
+  rows.push([
+    "ターミナル機能",
+    t.enabled ? ok("ON") : `${off("OFF")}<span class="cfg-meta">初期設定は OFF です。下の「ON にする…」で使えるようになります</span>`,
+  ]);
+  return `<table class="setup-table setup-term-table">
+    <thead><tr><th>項目</th><th>状態</th></tr></thead>
+    <tbody>${rows.map(([k, v]) => `<tr><td>${k}</td><td class="setup-state">${v}</td></tr>`).join("")}</tbody>
+  </table>`;
+}
+
+function termActions() {
+  const t = termStatus;
+  if (!t.available || t.access !== "ok") return "";
+  if (!t.enabled)
+    return `<div class="setup-actions"><button class="btn btn-primary" type="button" data-setup-do="term-enable">ターミナル機能を ON にする…</button></div>`;
+  return `<div class="setup-actions">
+      <button class="btn btn-primary" type="button" data-setup-do="term-open-new">⌨ 新しい会話を開く</button>
+      <button class="btn" type="button" data-setup-do="term-open-continue">⌨ 前回の会話の続き</button>
+    </div>`;
+}
+
+function terminalTabHtml() {
+  const head = `<section class="setup-sec">
+      <p>ダッシュボードの中で、いつもの <b>Claude Code（${code("claude")}）</b> と ${escapeHtml(termStatus?.shellLabel || "シェル")} を動かせます。ターミナルでできることは、ここでもすべてできます。会話は、下のパネルや右のサイドバーにタブとして並びます。</p>
+    </section>`;
+  const state = termStatus
+    ? `<section class="setup-sec"><h3>いまの状態</h3>${termRows()}${termActions()}</section>`
+    : termError
+      ? `<div class="appearance-error">ターミナルの状態を読めませんでした: ${escapeHtml(termError)}</div>`
+      : `<p class="hint">読み込み中…</p>`;
+  return `${head}${state}
+    <ol class="setup-steps">
+      <li>
+        <h3>自分のターミナルで一度 claude を起動しておく</h3>
+        <p>ログインは、いつものターミナルで ${code("claude")} を起動して済ませておきます。このアプリは Claude のログイン情報を扱いません。この PC の claude が、いつものログインのまま動きます。</p>
+      </li>
+      <li>
+        <h3>トークン付きの URL で開く</h3>
+        <p>${code("npm start")} の起動ログの最後に出る ${code("http://localhost:<ポート>/?token=...")} を開きます。ほかのサイトや別の PC から使われないための合言葉です。一度開けば、30 日間は今までの URL のままで使えます。</p>
+      </li>
+      <li>
+        <h3>ターミナル機能を ON にする</h3>
+        <p>ヘッダーの <b>⌨</b> ボタン →「ターミナル機能を ON にする…」。上の「いまの状態」のボタンからでも同じです。</p>
+      </li>
+      <li>
+        <h3>会話を開く</h3>
+        <p>⌨ ボタンか、タブ列の「＋」から「新しい会話」「前回の会話の続き」「${escapeHtml(termStatus?.shellLabel || "シェル")} を開く」を選びます。サブエージェントに作業を頼むと、村のキャラクターが動きます（① のフックが必要です）。</p>
+      </li>
+    </ol>
+    <details class="setup-sec">
+      <summary>使い方のこつ</summary>
+      <ul>
+        <li>タブは<b>ドラッグ</b>で、下のパネルと右のサイドバーの間を移動できます。右クリック（タッチは長押し）のメニューからも移動できます。</li>
+        <li>境目の線をドラッグすると、パネルの高さとサイドバーの幅を変えられます。</li>
+        <li>${code("Ctrl+`")} で下のパネルを出したり隠したりできます。</li>
+        <li>claude は横 80 文字以上あると表示が崩れません。狭いときはタブに注意が出ます。</li>
+        <li>ブラウザの × で閉じても、会話は動き続けます。止めたいときは ⌨ →「終了…」で「すべて終了する」を選びます。</li>
+        <li>Claude Code の許可設定（permissions）は、ターミナルで使うときと同じように効きます。</li>
+      </ul>
+    </details>`;
+}
+
 // ---------------------------------------------------------------- dialog ---
 let activeTab = "hooks";
 
@@ -226,7 +323,7 @@ function render() {
     b.classList.toggle("active", on);
     b.setAttribute("aria-selected", on ? "true" : "false");
   });
-  document.getElementById("setup-panel").innerHTML = activeTab === "hooks" ? hooksTabHtml() : charsTabHtml();
+  document.getElementById("setup-panel").innerHTML = activeTab === "hooks" ? hooksTabHtml() : activeTab === "terminal" ? terminalTabHtml() : charsTabHtml();
   const dismiss = document.getElementById("setup-dismiss");
   dismiss.checked = !!(status && readDismissed()[status.root]);
   document.getElementById("setup-dismiss-row").hidden = !status || status.requiredOk;
@@ -243,6 +340,9 @@ export function openSetup(tab) {
 }
 
 async function refresh() {
+  fetchTermStatus().then(() => {
+    if (document.getElementById("setup-dialog").open && activeTab === "terminal") render();
+  });
   try {
     status = await fetchStatus();
   } catch (err) {
@@ -299,10 +399,15 @@ async function onAction(btn) {
     } catch {
       out.textContent = " コピーできませんでした。上の文章を選んでコピーしてください";
     }
+  } else if (what.startsWith("term-")) {
+    // terminal.js owns these flows (enable confirm dialog, opening a tab).
+    document.getElementById("setup-dialog").close();
+    const action = { "term-enable": "enable", "term-open-new": "open-claude-new", "term-open-continue": "open-claude-continue" }[what];
+    document.dispatchEvent(new CustomEvent("village:terminal-action", { detail: { action } }));
   } else if (what === "open-agents") {
     document.getElementById("setup-dialog").close();
     document.querySelector('#view-switcher .tab-btn[data-view="office"]')?.click();
-    document.querySelector('#tab-bar .tab-btn[data-tab="agents"]')?.click();
+    showTab("agents");
   }
 }
 
@@ -333,6 +438,11 @@ export async function initSetup() {
       render();
     }
     if (e.target.id === "setup-dismiss" && status) setDismissed(status.root, e.target.checked);
+  });
+
+  document.addEventListener("village:terminal-changed", async () => {
+    await fetchTermStatus();
+    if (dialog.open && activeTab === "terminal") render();
   });
 
   try {

@@ -1242,6 +1242,17 @@ export async function initGame(containerId) {
     if (game.scale && typeof game.scale.setZoom === "function") game.scale.setZoom(newZoom);
   };
   window.addEventListener("resize", rezoom);
+  // The dock (docs/design/17 §7.2) resizes the office when panels move or splitters drag.
+  let rezoomQueued = false;
+  const officeRO = new ResizeObserver(() => {
+    if (rezoomQueued) return;
+    rezoomQueued = true;
+    requestAnimationFrame(() => {
+      rezoomQueued = false;
+      rezoom();
+    });
+  });
+  officeRO.observe(containerEl);
   // the container's size settles a frame after the switch
   document.addEventListener("fullscreenchange", () => requestAnimationFrame(rezoom));
 

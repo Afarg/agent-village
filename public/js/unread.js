@@ -4,6 +4,7 @@
 // agent: the ts of the newest report already read). Counts come from the
 // server (POST /api/reports/unread) and are then kept current from SSE
 // report-added events. Only results, warnings and errors count.
+import { showTab, setTabLabelHTML } from "./dock.js";
 import { store } from "./store.js";
 import { escapeHtml } from "./contexts.js";
 
@@ -115,7 +116,9 @@ const isVisible = (id) => !document.getElementById(id).hidden;
 
 // Is this agent's report list on screen right now?
 function viewing(agentId) {
-  if (isVisible("hud-main") && !document.getElementById("tab-agents").hidden && store.selectedAgentId === agentId) return true;
+  // offsetParent covers every way the list can be out of sight: another view,
+  // another dock tab, or a collapsed bottom panel (docs/design/17 §7.2).
+  if (document.getElementById("tab-agents").offsetParent !== null && store.selectedAgentId === agentId) return true;
   const filter = document.getElementById("reports-agent-filter");
   return isVisible("reports-view") && filter && filter.value === agentId;
 }
@@ -157,8 +160,7 @@ function renderBadge() {
   btn.className = `unread-badge${total ? (error ? " has-error" : " has-unread") : ""}`;
   btn.innerHTML = total ? `✉ 未読 <b>${total}</b>件（${list.length}人）` : "未読なし";
   btn.setAttribute("aria-label", total ? `未読の報告 ${total}件、${list.length}人` : "未読の報告はありません");
-  const tab = document.querySelector('#tab-bar .tab-btn[data-tab="agents"]');
-  if (tab) tab.innerHTML = `エージェント${total ? ` <span class="count-badge${error ? " error" : ""}">${total}</span>` : ""}`;
+  setTabLabelHTML("agents", `エージェント${total ? ` <span class="count-badge${error ? " error" : ""}">${total}</span>` : ""}`);
   if (!document.getElementById("unread-pop").hidden) renderPop();
 }
 
@@ -212,7 +214,7 @@ function hideToast() {
 // Brings an agent's detail panel up (office view, agents tab).
 function openAgent(agentId) {
   if (document.getElementById("hud-main").hidden) document.querySelector('#view-switcher .tab-btn[data-view="office"]').click();
-  if (document.getElementById("tab-agents").hidden) document.querySelector('#tab-bar .tab-btn[data-tab="agents"]').click();
+  if (document.getElementById("tab-agents").offsetParent === null) showTab("agents");
   store.select(agentId);
 }
 
@@ -278,7 +280,7 @@ export async function initUnread() {
   document.addEventListener("village:view", (e) => {
     if (e.detail.view === "office" && store.selectedAgentId) openedAgent(store.selectedAgentId);
   });
-  document.querySelector('#tab-bar .tab-btn[data-tab="agents"]').addEventListener("click", () => {
-    if (store.selectedAgentId && viewing(store.selectedAgentId)) openedAgent(store.selectedAgentId);
+  document.addEventListener("dock:activate", (e) => {
+    if (e.detail.id === "agents" && store.selectedAgentId && viewing(store.selectedAgentId)) openedAgent(store.selectedAgentId);
   });
 }

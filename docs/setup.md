@@ -148,7 +148,20 @@ npm start -- --target "D:\work\other-project"
 TARGET_PROJECT_ROOT="D:\work\other-project" PORT=4173 npm start
 ```
 
-ブラウザで **http://localhost:4173** を開く（自動起動しない）。
+ブラウザで **http://localhost:4173** を開く（自動起動しない）。ターミナル機能（§5.4）を使うときは、起動ログに表示される `?token=` 付きの URL で開く。
+
+### 5.4 ダッシュボード内ターミナル（`docs/design/17-dashboard-terminal.md`）
+
+ダッシュボードの中で `claude`（対話モード）と PowerShell（Mac は利用者の既定のシェル。通常は zsh）を動かせる。
+
+- **前提**: Claude Code をインストールし、ターミナルで一度 `claude` を起動してログインしておく。このアプリは Claude のログイン情報を扱わない。
+- **開き方**: 起動ログの最後に出る `http://localhost:4173/?token=...` を開く（`agent-village` は自動でこの URL を開く）。トークンは Cookie に保存され、30 日間は通常の URL でよい。トークンは `agents_app/.agent-village/access-token.json`（git 管理外）に保存される。消すと次の起動で新しいトークンになる。
+- **ON/OFF**: 初期設定は OFF。ヘッダーの ⌨ ボタン →「ターミナル機能を ON にする…」。設定は `agents_app/.agent-village/terminal.json`（プロジェクトごとではなく、このインストールで1つ）。
+- **使えない場合**: `HOST=0.0.0.0` で起動しているとターミナルは強制的に無効になる（LAN に公開した状態でシェルを使えないようにするため）。⌨ ボタンを押すと、使えない理由が表示される。
+- **管理者権限で起動しないこと**: ターミナルはサーバーと同じ権限で動く。
+- **止め方**: タブの × で1つずつ、または ⌨ →「終了…」→「すべて終了する」。サーバーを止める（Ctrl+C）と、すべての会話とシェルも止まる。
+- **動作確認スクリプト**: `npm run check:terminal`（セキュリティの拒否・起動・入出力・終了・プロセスが残らないことを確認する。`-- --claude` を付けると claude の起動も確認する）。GitHub Actions でも Windows と macOS で実行する（`.github/workflows/terminal-check.yml`）。
+- **npm 11 の注意**: `npm install` で「node-pty has install scripts not yet covered by allowScripts」という警告が出ることがあるが、ビルド済みのファイルが同梱されているため、そのままで動く。
 
 ---
 

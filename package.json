@@ -19,11 +19,18 @@
   },
   "scripts": {
     "start": "node server/src/index.js",
-    "demo": "node server/scripts/demo-seed.js"
+    "demo": "node server/scripts/demo-seed.js",
+    "check:terminal": "node server/scripts/terminal-check.js"
   },
   "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-unicode11": "^0.9.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^5.5.0",
     "chokidar": "^3.6.0",
-    "express": "^4.19.2",
-    "multer": "^2.0.0"
+    "express": "^4.22.3",
+    "multer": "^2.0.0",
+    "node-pty": "^1.1.0",
+    "ws": "^8.23.1"
   }
 }

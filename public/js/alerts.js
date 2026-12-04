@@ -2,6 +2,7 @@
 // Both answer "does anything need me right now?" without reading the map:
 // permission waits first (they block an agent until a human answers), then
 // errors, then plain counts.
+import { showTab } from "./dock.js";
 import { store, isDummyAgent, isStale } from "./store.js";
 
 const NOTIFY_PREF_KEY = "agentVillage.notify";
@@ -19,7 +20,7 @@ function realAgents() {
 // Brings the office view + agent tab forward and selects the agent.
 function focusAgent(agentId) {
   document.querySelector('#view-switcher .tab-btn[data-view="office"]')?.click();
-  document.querySelector('#tab-bar .tab-btn[data-tab="agents"]')?.click();
+  showTab("agents");
   store.select(agentId);
   document.querySelector(`#agent-list .list-item[data-agent-id="${CSS.escape(agentId)}"]`)?.scrollIntoView({ block: "nearest" });
 }

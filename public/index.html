@@ -4,8 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Agent Village — エージェント可視化ダッシュボード</title>
+  <link rel="stylesheet" href="/vendor/xterm/css/xterm.css" />
   <link rel="stylesheet" href="/style.css" />
   <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+  <!-- xterm.js is served from node_modules (docs/design/17-dashboard-terminal.md §4.1) -->
+  <script src="/vendor/xterm/lib/xterm.js"></script>
+  <script src="/vendor/addon-fit/lib/addon-fit.js"></script>
+  <script src="/vendor/addon-web-links/lib/addon-web-links.js"></script>
+  <script src="/vendor/addon-unicode11/lib/addon-unicode11.js"></script>
 </head>
 <body>
   <div id="app">
@@ -17,6 +23,7 @@
         <button class="tab-btn" data-view="config" type="button">構成</button>
       </div>
       <button class="btn setup-btn" id="setup-open-btn" type="button" aria-haspopup="dialog" aria-label="導入のやり方">🧭<span class="setup-label"> 導入のやり方</span><span class="setup-dot" id="setup-dot" hidden></span></button>
+      <button class="btn term-btn off" id="term-btn" type="button" aria-haspopup="menu" aria-label="ターミナル">⌨<span class="term-label"> ターミナル</span></button>
       <div id="status-summary" aria-live="polite"></div>
       <button class="btn" id="notify-toggle" type="button">🔕 通知オフ</button>
       <div id="layout-controls">
@@ -43,13 +50,20 @@
     </header>
 
     <main id="hud-main">
-      <div id="game-container"></div>
+      <!-- Movable tabs: docs/design/17-dashboard-terminal.md §7.2 (public/js/dock.js) -->
+      <div id="office-col">
+        <div id="game-container"></div>
+        <div class="dock-split dock-split-y" id="split-bottom" role="separator" aria-orientation="horizontal" aria-label="下のパネルの高さ" hidden></div>
+        <section id="dock-bottom" class="dock-area" data-area="bottom" hidden>
+          <div class="dock-tabs" id="dock-bottom-tabs" role="tablist"></div>
+          <div class="dock-body"></div>
+        </section>
+      </div>
+      <div class="dock-split dock-split-x" id="split-side" role="separator" aria-orientation="vertical" aria-label="サイドバーの幅"></div>
 
-      <aside id="hud-sidebar">
-        <div id="tab-bar">
-          <button class="tab-btn active" data-tab="agents" type="button">エージェント</button>
-          <button class="tab-btn" data-tab="rooms" type="button">部屋</button>
-        </div>
+      <aside id="hud-sidebar" class="dock-area" data-area="side">
+        <div id="tab-bar" class="dock-tabs" role="tablist"></div>
+        <div class="dock-body">
 
         <div id="tab-agents" class="tab-panel">
           <div class="agents-head">
@@ -89,6 +103,7 @@
           <div id="room-detail-panel" class="detail-panel empty">
             <p class="hint">部屋をクリックすると名前や見た目を編集できます。</p>
           </div>
+        </div>
         </div>
       </aside>
     </main>
@@ -134,6 +149,7 @@
       <div class="setup-tabs" role="tablist">
         <button type="button" role="tab" data-setup-tab="hooks">① フックの導入</button>
         <button type="button" role="tab" data-setup-tab="chars">② エージェントキャラの導入</button>
+        <button type="button" role="tab" data-setup-tab="terminal">③ Claude Code をここで使う</button>
       </div>
       <div class="setup-panel" id="setup-panel" role="tabpanel"></div>
       <div class="setup-foot">
@@ -144,6 +160,7 @@
   </dialog>
   <!-- 用語説明の小窓（glossary.js） -->
   <div id="term-pop" class="term-pop" role="tooltip" hidden></div>
+  <div id="term-toast" class="term-toast" role="status" hidden></div>
   <script type="module" src="/js/main.js"></script>
 </body>
 </html>
