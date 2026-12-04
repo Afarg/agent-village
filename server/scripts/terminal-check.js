@@ -181,7 +181,12 @@ async function main() {
   const marker = `AV_${Date.now()}`;
   conn.ws.send(JSON.stringify({ t: "resize", cols: 90, rows: 25 }));
   conn.ws.send(JSON.stringify({ t: "in", d: `echo ${marker}\r` }));
-  const echoed = await waitFor(() => (out.match(new RegExp(marker, "g")) || []).length >= 2, 10000);
+  // Look for the command's output on a line of its own. Counting two occurrences
+  // (typed + output) breaks when a long prompt makes the shell wrap the typed line
+  // (seen on macOS CI: "echo A \rV_...").
+  // Escape sequences (colors, cursor) are removed first: PowerShell puts one before the output line.
+  const plain = () => out.replace(/\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007]*\u0007/g, "");
+  const echoed = await waitFor(() => new RegExp(`\\n${marker}\\r?\\n`).test(plain()), 10000);
   check("typed command runs and its output streams back", echoed, echoed ? "" : `output so far (${out.length} chars): ${JSON.stringify(out.slice(-600))}`);
 
   const second = await wsOpen(id, good);
