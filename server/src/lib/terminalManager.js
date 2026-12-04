@@ -18,6 +18,29 @@ try {
   ptyLoadError = err;
 }
 
+// node-pty 1.1.0 ships prebuilds/darwin-*/spawn-helper without the execute bit
+// (mode 644 in the published tarball), so every spawn on macOS fails with
+// "posix_spawnp failed". Restore it once at load (design 17 §10).
+function ensureSpawnHelperExecutable() {
+  if (!pty || process.platform === "win32") return;
+  let root;
+  try {
+    root = path.dirname(require.resolve("node-pty/package.json"));
+  } catch {
+    return;
+  }
+  for (const dir of [path.join(root, "prebuilds", `${process.platform}-${process.arch}`), path.join(root, "build", "Release")]) {
+    const helper = path.join(dir, "spawn-helper");
+    try {
+      const mode = fs.statSync(helper).mode;
+      if ((mode & 0o111) !== 0o111) fs.chmodSync(helper, mode | 0o755);
+    } catch {
+      // not present in this layout, or not ours to change — spawn will report it
+    }
+  }
+}
+ensureSpawnHelperExecutable();
+
 const IS_WIN = process.platform === "win32";
 const MAX_LIVE = 8;
 const BUFFER_LIMIT = 2 * 1024 * 1024;
