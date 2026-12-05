@@ -375,3 +375,10 @@ C を採用する理由:
 - 回帰テスト: test_projects 58・test_config 71・test_unread 71・test_groups 41・test_stale_help 32・test_walk 17・test_setup 56 すべて合格。test_wide は全画面の 1 項目だけ失敗（Chrome 158 の画面なしモードが全画面を拒否するため。アプリの問題ではない。error_log 参照）
 - `npm run check:terminal -- --claude`: 4 回中 3 回は 34/34 合格。1 回だけ「1 check(s) failed」となったが、出力を絞っていたため項目を特定できていない（不安定な項目がある可能性。次に失敗したら全文を残す）
 - 依存の脆弱性: `npm audit` の 4 件（express 経由の body-parser・proxy-addr・qs、multer）を、`npm audit fix` と express 4.22.3 への更新で 0 件にした（すべて同じメジャー版内の更新）
+
+### 15.4 GitHub Actions（macOS）の結果（2026-12-04〜05）
+
+- 初回の push（`080b5fb`）で macOS が失敗: node-pty 1.1.0 の Mac 用 `spawn-helper` が実行権限なしで配布されていた → 読み込み時に権限を付け直す（`ddd6901`）
+- 次に「入力したコマンドの結果が返る」が失敗: プロンプトが長く入力行が折り返されたためで、テスト側の想定違い → 結果の行を確かめる方式に変更（`0153eb7`）
+- **`0153eb7` で Windows・macOS とも合格**（run 47419755356）。macOS の自動テストの範囲（シェルの起動・入出力・再送・拒否・終了と後片付け）は確認できた。claude の起動（`--claude`）と画面操作は macOS では未確認
+- macOS の実行環境が混んでいて、15 分割り当てられずに取り消されることがある（2 回発生）。そのときは失敗したジョブだけ再実行する
