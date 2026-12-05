@@ -21,3 +21,11 @@ docs/context_logs/
 
 # 機械用ログ（PC での調査用。保存場所は agents/config/village.json で変更可。docs/design/12）
 agents/machine-logs/
+
+# ポートフォリオの大きな生成物（動画・素材・音声・デモ用データ・作成ログ。docs/design/16, 16a）
+# 作成スクリプト（docs/portfolio/video-build/）だけを git に入れる
+docs/portfolio/video/
+docs/portfolio/video-assets/
+docs/portfolio/audio/
+docs/portfolio/demo/
+docs/portfolio/video-build/logs/
