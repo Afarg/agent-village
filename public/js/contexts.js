@@ -3,6 +3,8 @@
 // started. Shared by the agent detail panel (hud.js) and the report monitor
 // (reports.js).
 
+import { store, isStale } from "./store.js";
+
 export function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -52,9 +54,62 @@ function startLabel(startedAt) {
   return `<span class="ctx-when" title="${escapeHtml(fmtExact(startedAt))}">${escapeHtml(fmtWhen(startedAt))}</span> 開始`;
 }
 
+// A "running" context whose agent is no longer working never got its stop
+// record (crash, cancelled turn) — say so instead of a growing timer.
+export function contextForDisplay(ctx, agent) {
+  if (ctx.state === "running" && (!agent || !["working", "assigned"].includes(agent.status) || isStale(agent))) return { ...ctx, state: "unknown" };
+  return ctx;
+}
+
+// Moving between the office's detail panel and the report monitor
+// (docs/design/18-timeline-and-navigation.md §2). A context is addressed by
+// the seq of one of its reports: unlike taskId it also exists for old lines.
+// hud.js handles to: "office"; reports.js handles "list" and "timeline".
+export function jumpTo(to, agentId, seq = null) {
+  document.dispatchEvent(new CustomEvent("village:jump", { detail: { to, agentId, seq } }));
+}
+
+const JUMP = {
+  list: { text: "レポート ↗", title: "この作業をレポート画面で見る" },
+  office: { text: "オフィス ↗", title: "このエージェントの詳細をオフィス画面で見る" },
+};
+
+function jumpButtonHtml(to, ctx, agentId) {
+  if (!JUMP[to] || (to === "office" && !store.getAgent(agentId))) return "";
+  const seq = ctx.reports[ctx.reports.length - 1].seq;
+  return `<button type="button" class="ctx-jump" data-jump="${to}" data-agent-id="${escapeHtml(agentId)}" data-seq="${seq}" title="${JUMP[to].title}">${JUMP[to].text}</button>`;
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".ctx-jump");
+  if (btn) jumpTo(btn.dataset.jump, btn.dataset.agentId, btn.dataset.seq ? Number(btn.dataset.seq) : null);
+});
+
+// The block a jump landed on stays outlined for a moment. Kept here because
+// both lists are rebuilt on store events.
+const TARGET_MS = 3000;
+let target = { seq: null, timer: null };
+
+export function showContextTarget(root, seq) {
+  const block = root.querySelector(`.log-entry[data-seq="${seq}"]`)?.closest(".ctx-block");
+  if (!block) return false;
+  clearTimeout(target.timer);
+  document.querySelectorAll(".ctx-target").forEach((el) => el.classList.remove("ctx-target"));
+  target = {
+    seq,
+    timer: setTimeout(() => {
+      target.seq = null;
+      document.querySelectorAll(".ctx-target").forEach((el) => el.classList.remove("ctx-target"));
+    }, TARGET_MS),
+  };
+  block.classList.add("ctx-target");
+  block.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
 // state: done | running | unknown (see server reportLog.contexts()), or
 // "none" in the report monitor, which only knows when a context started.
-export function contextHeaderHtml(ctx, { unread = 0, agentLabel = "" } = {}) {
+export function contextHeaderHtml(ctx, { unread = 0, agentLabel = "", jumpHtml = "" } = {}) {
   let tail = "";
   if (ctx.state === "done" && ctx.endedAt) {
     tail = ` → <span title="${escapeHtml(fmtExact(ctx.endedAt))}">${escapeHtml(fmtEnd(ctx.startedAt, ctx.endedAt))}</span> 完了（${fmtDuration(Date.parse(ctx.endedAt) - Date.parse(ctx.startedAt))}）`;
@@ -67,6 +122,7 @@ export function contextHeaderHtml(ctx, { unread = 0, agentLabel = "" } = {}) {
       ${agentLabel ? `<span class="chip report-agent">${escapeHtml(agentLabel)}</span>` : ""}
       <span class="ctx-time">${ctx.startedAt ? startLabel(ctx.startedAt) : ""}${tail}</span>
       ${unread ? `<span class="ctx-unread">未読 ${unread}</span>` : ""}
+      ${jumpHtml}
     </div>`;
 }
 
@@ -95,11 +151,11 @@ export function reportRowHtml(entry, { unread = false, fullTime = false } = {}) 
 }
 
 // isUnread(entry) -> boolean decides the ● marks and the block's 未読 N.
-export function contextBlockHtml(ctx, { isUnread = () => false, agentLabel = "", fullTime = false } = {}) {
+export function contextBlockHtml(ctx, { isUnread = () => false, agentLabel = "", fullTime = false, jump = "", agentId = ctx.reports[0].agentId } = {}) {
   const flags = ctx.reports.map((r) => isUnread(r));
   const unread = flags.filter(Boolean).length;
-  return `<section class="ctx-block${unread ? " has-unread" : ""}" data-task-id="${escapeHtml(ctx.taskId || "")}">
-      ${contextHeaderHtml(ctx, { unread, agentLabel })}
+  return `<section class="ctx-block${unread ? " has-unread" : ""}${target.seq !== null && ctx.reports.some((r) => r.seq === target.seq) ? " ctx-target" : ""}" data-task-id="${escapeHtml(ctx.taskId || "")}">
+      ${contextHeaderHtml(ctx, { unread, agentLabel, jumpHtml: jumpButtonHtml(jump, ctx, agentId) })}
       ${ctx.reports.map((r, i) => reportRowHtml(r, { unread: flags[i], fullTime })).join("")}
     </section>`;
 }

@@ -169,9 +169,8 @@ function query({ agentId, levels, q, since, until, cursor, limit = 50 } = {}) {
 // reports inside a context oldest first. Lines written before taskIds were
 // recorded on permission waits (taskId null) are attached to the context
 // whose time span contains them; anything else becomes its own block.
-function contexts({ agentId, limit = 5, before } = {}) {
-  const entries = reportIndex
-    .filter((e) => e.agentId === agentId)
+function buildContexts(agentEntries) {
+  const entries = [...agentEntries]
     .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.seq - b.seq));
 
   const byTask = new Map();
@@ -218,11 +217,36 @@ function contexts({ agentId, limit = 5, before } = {}) {
     else ctx.state = ctx === newestTask ? "running" : "unknown";
     delete ctx.nextStart;
   }
+  return list;
+}
 
+function contexts({ agentId, limit = 5, before } = {}) {
+  const list = buildContexts(reportIndex.filter((e) => e.agentId === agentId));
   const pool = before ? list.filter((c) => c.startedAt < before) : list;
   const page = pool.slice(0, limit);
   const nextBefore = pool.length > limit ? page[page.length - 1].startedAt : null;
   return { contexts: page, nextBefore, total: list.length };
+}
+
+// docs/design/18-timeline-and-navigation.md §3 — every agent's contexts that
+// overlap [since, until] (epoch ms), oldest first. A context with no stop
+// record lasts until its last report; a running one is still going on.
+function timeline({ since, until }) {
+  const byAgent = new Map();
+  for (const e of reportIndex) {
+    if (!byAgent.has(e.agentId)) byAgent.set(e.agentId, []);
+    byAgent.get(e.agentId).push(e);
+  }
+  const agents = [];
+  for (const [agentId, entries] of byAgent) {
+    const hits = buildContexts(entries).filter((ctx) => {
+      if (Date.parse(ctx.startedAt) > until) return false;
+      if (ctx.state === "running") return true;
+      return Date.parse(ctx.reports[ctx.reports.length - 1].ts) >= since;
+    });
+    if (hits.length) agents.push({ agentId, contexts: hits.reverse() });
+  }
+  return { agents };
 }
 
 // docs/design/12 §4.2 — only results, warnings and errors count as unread.
@@ -244,4 +268,4 @@ function unreadCounts(marks = {}) {
   return counts;
 }
 
-module.exports = { loadAll, ingestFile, query, contexts, unreadCounts, UNREAD_LEVELS };
+module.exports = { loadAll, ingestFile, query, contexts, timeline, unreadCounts, UNREAD_LEVELS };

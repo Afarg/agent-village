@@ -110,14 +110,40 @@
 
     <section id="reports-view" hidden>
       <div class="row" id="reports-filter-bar">
+        <div id="reports-mode" class="seg" role="group" aria-label="レポートの表示方法">
+          <button type="button" data-mode="list">一覧</button>
+          <button type="button" data-mode="timeline">タイムライン</button>
+        </div>
         <select id="reports-agent-filter"><option value="">すべてのエージェント</option></select>
+        <div id="reports-list-filters">
         <label><input type="checkbox" class="reports-level-cb" value="info" checked /> info</label>
         <label><input type="checkbox" class="reports-level-cb" value="warn" checked /> warn</label>
         <label><input type="checkbox" class="reports-level-cb" value="error" checked /> error</label>
         <label><input type="checkbox" class="reports-level-cb" value="result" checked /> result</label>
         <input type="text" id="reports-search-input" placeholder="キーワード検索…" />
+        </div>
+        <div id="timeline-controls" hidden>
+          <div id="timeline-range" class="seg" role="group" aria-label="タイムラインの期間">
+            <button type="button" data-range="today">今日</button>
+            <button type="button" data-range="24h">24時間</button>
+            <button type="button" data-range="7d">7日</button>
+          </div>
+          <div class="tl-legend">
+            <span><i class="tl-key done"></i>完了</span>
+            <span><i class="tl-key running"></i>作業中</span>
+            <span><i class="tl-key unknown"></i>終了の記録なし</span>
+            <span><i class="tl-key error"></i>エラーあり</span>
+            <span>🔒 許可待ち</span>
+            <span>⚠ 警告・エラー</span>
+          </div>
+        </div>
       </div>
       <div id="reports-list" class="detail-panel"></div>
+      <!-- docs/design/18-timeline-and-navigation.md (public/js/timeline.js) -->
+      <div id="timeline" hidden>
+        <div id="timeline-chart" class="detail-panel"></div>
+        <div id="timeline-detail" class="detail-panel" hidden></div>
+      </div>
       <button class="btn" id="reports-load-more-btn" type="button" hidden>もっと読み込む</button>
     </section>
 

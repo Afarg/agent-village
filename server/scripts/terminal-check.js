@@ -51,9 +51,13 @@ function request(method, urlPath, { headers = {}, body } = {}) {
   });
 }
 
-function wsOpen(id, headers) {
+// The server sends the replay the moment a page connects, so it can arrive in
+// the same packet as the handshake — before code after `await wsOpen()` runs.
+// onMessage is therefore attached here, before the connection opens.
+function wsOpen(id, headers, onMessage = () => {}) {
   return new Promise((resolve) => {
     const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/terminal?id=${id}`, { headers });
+    ws.on("message", (raw) => onMessage(JSON.parse(raw.toString())));
     ws.on("open", () => resolve({ ok: true, ws }));
     ws.on("unexpected-response", (_req, res) => resolve({ ok: false, status: res.statusCode }));
     ws.on("error", () => resolve({ ok: false, status: "error" }));
@@ -166,15 +170,13 @@ async function main() {
   const unknown = await wsOpen("0000", good);
   check("WebSocket to an unknown id is refused", !unknown.ok, String(unknown.status));
 
-  const conn = await wsOpen(id, good);
-  check("WebSocket with token + Origin connects", conn.ok);
   let out = "";
   let gotReplay = false;
-  conn.ws.on("message", (raw) => {
-    const m = JSON.parse(raw.toString());
+  const conn = await wsOpen(id, good, (m) => {
     if (m.t === "replay") gotReplay = true;
     if (m.t === "out" || m.t === "replay") out += m.d;
   });
+  check("WebSocket with token + Origin connects", conn.ok);
   await waitFor(() => gotReplay, 3000);
   check("replay arrives first", gotReplay);
   await waitFor(() => out.length > 0, 8000); // prompt
@@ -189,10 +191,8 @@ async function main() {
   const echoed = await waitFor(() => new RegExp(`\\n${marker}\\r?\\n`).test(plain()), 10000);
   check("typed command runs and its output streams back", echoed, echoed ? "" : `output so far (${out.length} chars): ${JSON.stringify(out.slice(-600))}`);
 
-  const second = await wsOpen(id, good);
   let replay2 = "";
-  second.ws.on("message", (raw) => {
-    const m = JSON.parse(raw.toString());
+  const second = await wsOpen(id, good, (m) => {
     if (m.t === "replay") replay2 = m.d;
   });
   await waitFor(() => replay2.length > 0, 3000);
@@ -209,10 +209,8 @@ async function main() {
     const c = await request("POST", "/api/terminals", { headers: good, body: { kind: "claude", cols: 100, rows: 30 } });
     check("claude starts", c.status === 200, c.text.slice(0, 200));
     if (c.status === 200) {
-      const cw = await wsOpen(c.json.terminal.id, good);
       let cout = "";
-      cw.ws.on("message", (raw) => {
-        const m = JSON.parse(raw.toString());
+      const cw = await wsOpen(c.json.terminal.id, good, (m) => {
         if (m.t === "out" || m.t === "replay") cout += m.d;
       });
       const shown = await waitFor(() => /Claude Code/.test(cout), 20000);

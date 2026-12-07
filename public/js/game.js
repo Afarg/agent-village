@@ -1213,7 +1213,7 @@ function computeZoom(canvas, containerEl) {
   // Integer zoom when the office fits; on smaller windows shrink fractionally
   // instead of overflowing (the 240x224 office cells need ~750x700px at 1x).
   if (fit >= 1) return Math.min(4, Math.floor(fit));
-  return Math.max(0.5, fit);
+  return Math.max(0.3, fit);
 }
 
 export async function initGame(containerId) {

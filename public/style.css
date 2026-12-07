@@ -2746,3 +2746,390 @@ details.setup-sec > summary {
 .appearance-error code {
   font-family: Consolas, "Courier New", monospace;
 }
+
+/* ---- timeline + moving between screens (docs/design/18-timeline-and-navigation.md) ---- */
+.seg {
+  display: inline-flex;
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.seg button {
+  padding: 4px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.seg button + button {
+  border-left: 1px solid var(--line);
+}
+
+.seg button.active {
+  background: var(--accent);
+  color: var(--wood-900);
+  font-weight: 600;
+}
+
+.seg button:focus-visible {
+  outline: 2px solid var(--wood-100);
+  outline-offset: -2px;
+}
+
+#reports-filter-bar {
+  flex-wrap: wrap;
+}
+
+#reports-list-filters,
+#timeline-controls {
+  flex: 1 1 320px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+#reports-list-filters[hidden],
+#timeline-controls[hidden],
+#timeline[hidden] {
+  display: none;
+}
+
+.ctx-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.ctx-jump {
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.6;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ctx-jump:hover,
+.ctx-jump:focus-visible {
+  background: var(--surface-hover);
+  color: var(--wood-100);
+}
+
+.ctx-head .ctx-jump {
+  margin-left: auto;
+}
+
+.ctx-head .ctx-unread + .ctx-jump {
+  margin-left: 0;
+}
+
+.ctx-block.ctx-target {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.tl-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.tl-key {
+  display: inline-block;
+  width: 14px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 2px;
+}
+
+#timeline {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#timeline-chart.detail-panel {
+  flex: 1 1 0;
+  min-height: 120px;
+  padding-top: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+#timeline-detail.detail-panel {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 42%;
+  overflow-y: auto;
+}
+
+#timeline-detail[hidden] {
+  display: none;
+}
+
+.tl-close {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  float: right;
+  width: 24px;
+  height: 24px;
+  margin: 0 0 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--wood-800);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.tl {
+  --tl-label: 170px; /* LABEL_W in timeline.js */
+}
+
+.tl-axis {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 26px;
+  margin-bottom: 2px;
+  padding-left: var(--tl-label);
+  background: var(--wood-800);
+  border-bottom: 1px solid var(--line);
+}
+
+.tl-axis span {
+  position: absolute;
+  bottom: 3px;
+  margin-left: calc(var(--tl-label) + 3px);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-axis span.end {
+  margin-left: calc(var(--tl-label) - 3px);
+  transform: translateX(-100%);
+}
+
+.tl-body {
+  position: relative;
+}
+
+.tl-grid {
+  position: absolute;
+  inset: 0 0 0 var(--tl-label);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.tl-grid i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(224, 182, 126, 0.13);
+}
+
+.tl-grid i.now {
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+  opacity: 0.7;
+}
+
+.tl-group {
+  padding: 8px 0 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wood-100);
+}
+
+.tl-row {
+  display: flex;
+  align-items: flex-start;
+  border-top: 1px solid rgba(224, 182, 126, 0.1);
+}
+
+.tl-name {
+  flex: 0 0 var(--tl-label);
+  width: var(--tl-label);
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 28px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.tl-name {
+  cursor: pointer;
+}
+
+button.tl-name:hover {
+  text-decoration: underline;
+}
+
+.tl-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.tl-lane {
+  position: relative;
+  height: 28px;
+}
+
+.tl-bar {
+  position: absolute;
+  top: 5px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid rgba(20, 12, 7, 0.6);
+  border-radius: 4px;
+  color: var(--wood-900);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tl-bar.cut {
+  border-left-style: dashed;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.tl-bar.done,
+.tl-key.done {
+  background: var(--done);
+}
+
+.tl-bar.running,
+.tl-key.running {
+  background: var(--working);
+}
+
+.tl-bar.error,
+.tl-key.error {
+  background: var(--danger);
+}
+
+.tl-bar.unknown,
+.tl-key.unknown {
+  background: repeating-linear-gradient(135deg, #8f7b62 0 4px, #6d5c48 4px 8px);
+}
+
+.tl-bar:hover {
+  filter: brightness(1.12);
+}
+
+.tl-bar.selected,
+.tl-bar:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+  z-index: 1;
+}
+
+.tl-n {
+  position: absolute;
+  inset: 0;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.tl-mark {
+  position: absolute;
+  top: -7px;
+  transform: translateX(-50%);
+  font-size: 10px;
+  line-height: 1;
+  color: var(--accent);
+  text-shadow: 0 0 2px var(--wood-900), 0 0 2px var(--wood-900);
+  pointer-events: none;
+}
+
+.tl-empty {
+  text-align: center;
+}
+
+/* ---- narrow windows (docs/design/18-timeline-and-navigation.md §6) ----
+   The header used to push the whole page sideways below about 850px. */
+@media (max-width: 960px) {
+  #hud-header {
+    position: relative;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    padding: 6px 10px;
+  }
+
+  #status-summary {
+    order: 1;
+    flex: 1 0 100%;
+  }
+
+  #server-time {
+    display: none;
+  }
+
+  /* the menu spans the header: its button can be anywhere in a wrapped row */
+  #project-switcher {
+    position: static;
+    flex: 0 1 200px;
+  }
+
+  .project-menu {
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-width: none;
+  }
+}
+
+/* Upright: office above, sidebar below (dock.js sets inline widths). */
+@media (max-width: 960px) and (orientation: portrait) {
+  #hud-main {
+    flex-direction: column;
+  }
+
+  #office-col {
+    flex: 1 1 50%;
+  }
+
+  #hud-sidebar {
+    flex: 1 1 50% !important;
+    width: 100% !important;
+  }
+
+  #split-side {
+    width: auto;
+    height: 4px;
+    pointer-events: none;
+  }
+}

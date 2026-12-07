@@ -120,7 +120,8 @@ function viewing(agentId) {
   // another dock tab, or a collapsed bottom panel (docs/design/17 §7.2).
   if (document.getElementById("tab-agents").offsetParent !== null && store.selectedAgentId === agentId) return true;
   const filter = document.getElementById("reports-agent-filter");
-  return isVisible("reports-view") && filter && filter.value === agentId;
+  // The timeline shows bars, not report texts, so it does not count as reading.
+  return isVisible("reports-view") && isVisible("reports-list") && filter && filter.value === agentId;
 }
 
 function onReport(entry) {
@@ -212,7 +213,7 @@ function hideToast() {
 }
 
 // Brings an agent's detail panel up (office view, agents tab).
-function openAgent(agentId) {
+export function openAgent(agentId) {
   if (document.getElementById("hud-main").hidden) document.querySelector('#view-switcher .tab-btn[data-view="office"]').click();
   if (document.getElementById("tab-agents").offsetParent === null) showTab("agents");
   store.select(agentId);

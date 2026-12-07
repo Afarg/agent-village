@@ -1,8 +1,8 @@
 import { store, isDummyAgent, isStale, isOverdue, isSnoozed, sinceLabel } from "./store.js";
 import { PARTS, builtinPartDataUrl } from "./decor/parts.js";
 import { resolveDecor } from "./decor/themes.js";
-import { contextBlockHtml, tickContextElapsed } from "./contexts.js";
-import { unreadOf, isShownUnread, closedAgent, projectKeyOf } from "./unread.js";
+import { contextBlockHtml, contextForDisplay, showContextTarget, tickContextElapsed } from "./contexts.js";
+import { unreadOf, isShownUnread, closedAgent, projectKeyOf, openAgent } from "./unread.js";
 import { currentLayout } from "./layout.js";
 
 const STATUS_LABEL = {
@@ -135,7 +135,7 @@ function roomOrder() {
   return [...r.rooms.map((x) => x.id), "generic", r.breakRoom.id];
 }
 
-function agentGroups() {
+export function agentGroups() {
   const order = roomOrder();
   const byRoom = new Map();
   for (const a of store.getAgents()) {
@@ -466,20 +466,13 @@ let agentContexts = { agentId: null, contexts: [], nextBefore: null, loading: fa
 let agentEditOpen = false;
 let contextsFetchSeq = 0;
 
-// A "running" context whose agent is no longer working never got its stop
-// record (crash, cancelled turn) — say so instead of a growing timer.
-function contextForDisplay(ctx, agent) {
-  if (ctx.state === "running" && (!["working", "assigned"].includes(agent.status) || isStale(agent))) return { ...ctx, state: "unknown" };
-  return ctx;
-}
-
 function agentContextsHtml(agent) {
   const st = agentContexts;
   if (st.agentId !== agent.agentId || (st.loading && !st.contexts.length)) return '<p class="hint">読み込み中…</p>';
   if (st.error) return `<p class="hint">読み込みに失敗しました: ${escapeHtml(st.error)}</p>`;
   if (!st.contexts.length) return '<p class="hint">まだ報告はありません</p>';
   return (
-    st.contexts.map((ctx) => contextBlockHtml(contextForDisplay(ctx, agent), { isUnread: isShownUnread })).join("") +
+    st.contexts.map((ctx) => contextBlockHtml(contextForDisplay(ctx, agent), { isUnread: isShownUnread, jump: "list" })).join("") +
     (st.nextBefore ? `<button class="btn ctx-more" id="agent-contexts-more" type="button" ${st.loading ? "disabled" : ""}>さらに前の作業を表示</button>` : "")
   );
 }
@@ -498,11 +491,11 @@ function attachAgentContextsHandlers() {
 
 // reset: first page (or refresh keeping as many contexts as are shown);
 // otherwise append the next CONTEXT_PAGE older ones.
-async function loadAgentContexts(agentId, { reset, keepCount = false } = {}) {
+async function loadAgentContexts(agentId, { reset, keepCount = false, page = CONTEXT_PAGE } = {}) {
   const seq = ++contextsFetchSeq;
   if (reset && !keepCount) agentContexts = { agentId, contexts: [], nextBefore: null, loading: true, error: null };
   else agentContexts.loading = true;
-  const limit = keepCount ? Math.max(CONTEXT_PAGE, agentContexts.contexts.length) : CONTEXT_PAGE;
+  const limit = keepCount ? Math.max(CONTEXT_PAGE, agentContexts.contexts.length) : page;
   const params = new URLSearchParams({ agentId, limit: String(limit) });
   if (!reset && agentContexts.nextBefore) params.set("before", agentContexts.nextBefore);
   try {
@@ -522,6 +515,27 @@ async function loadAgentContexts(agentId, { reset, keepCount = false } = {}) {
     agentContexts = { ...agentContexts, agentId, loading: false, error: err.message };
   }
   redrawAgentContexts();
+}
+
+// Coming from the report monitor (docs/design/18 §2): select the agent and
+// bring that context up, loading older ones until it is there.
+const JUMP_PAGE = 50; // the API's maximum
+const JUMP_MAX_PAGES = 20;
+let jumpSeq = 0;
+
+async function openContext(agentId, seq) {
+  const mine = ++jumpSeq;
+  if (!store.getAgent(agentId)) return;
+  openAgent(agentId);
+  if (seq === null) return;
+  const panel = document.getElementById("agent-detail-panel");
+  const has = () => agentContexts.agentId === agentId && agentContexts.contexts.some((c) => c.reports.some((r) => r.seq === seq));
+  if (!has()) await loadAgentContexts(agentId, { reset: true, page: JUMP_PAGE });
+  for (let i = 0; i < JUMP_MAX_PAGES && !has(); i++) {
+    if (mine !== jumpSeq || agentContexts.agentId !== agentId || agentContexts.error || !agentContexts.nextBefore) return;
+    await loadAgentContexts(agentId, { reset: false, page: JUMP_PAGE });
+  }
+  if (mine === jumpSeq && store.selectedAgentId === agentId) showContextTarget(panel, seq);
 }
 
 // ------------------------------------------ 応答なし？ help (13 §6.1) ---
@@ -708,7 +722,10 @@ function renderAgentDetail() {
     ${agent.task ? `<div class="meta">現在のタスク: ${escapeHtml(agent.task.title)}</div>` : ""}
     ${agent.pendingPermission ? `<div class="meta">🔒 権限待ち: ${escapeHtml(agent.pendingPermission.tool)}</div>` : ""}
 
-    <h4>報告（作業ごと）</h4>
+    <h4 class="ctx-title">報告（作業ごと）
+      <button type="button" class="ctx-jump" data-jump="list" data-agent-id="${escapeHtml(agent.agentId)}" title="このエージェントの報告をレポート画面で見る">一覧 ↗</button>
+      <button type="button" class="ctx-jump" data-jump="timeline" data-agent-id="${escapeHtml(agent.agentId)}" title="このエージェントの作業をタイムラインで見る">タイムライン ↗</button>
+    </h4>
     <div id="agent-contexts">${agentContextsHtml(agent)}</div>
 
     <details class="agent-edit" ${agentEditOpen ? "open" : ""}>
@@ -1234,6 +1251,9 @@ function renderConnection(connected) {
 export function initHud() {
   initViewSwitcher();
   initRoomAddForm();
+  document.addEventListener("village:jump", (e) => {
+    if (e.detail.to === "office") openContext(e.detail.agentId, e.detail.seq);
+  });
 
   store.subscribe((type, data) => {
     if (type === "select" && data.agentId) revealAgentGroup(data.agentId);

@@ -520,6 +520,15 @@ app.get("/api/reports/contexts", (req, res) => {
   res.json(reportLog.contexts({ agentId: String(agentId), limit: limitNum, before: before ? String(before) : undefined }));
 });
 
+// docs/design/18-timeline-and-navigation.md §3 — contexts of every agent in a period.
+app.get("/api/reports/timeline", (req, res) => {
+  const since = Date.parse(String(req.query.since || ""));
+  const until = req.query.until === undefined ? Date.now() : Date.parse(String(req.query.until));
+  if (!Number.isFinite(since) || !Number.isFinite(until)) return res.status(400).json({ error: "since・untilは日時で指定してください" });
+  if (since >= until) return res.status(400).json({ error: "sinceはuntilより前にしてください" });
+  res.json(reportLog.timeline({ since, until }));
+});
+
 // docs/design/12 §4.2 — unread counts against the browser's read marks.
 app.post("/api/reports/unread", (req, res) => {
   const marks = req.body && req.body.marks;
