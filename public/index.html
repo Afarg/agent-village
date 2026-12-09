@@ -16,7 +16,7 @@
 <body>
   <div id="app">
     <header id="hud-header">
-      <h1>🏠 Agent Village</h1>
+      <h1>🏠<span class="app-name"> Agent Village</span></h1>
       <div id="view-switcher">
         <button class="tab-btn active" data-view="office" type="button">オフィス</button>
         <button class="tab-btn" data-view="reports" type="button">レポート</button>
@@ -24,6 +24,7 @@
       </div>
       <button class="btn setup-btn" id="setup-open-btn" type="button" aria-haspopup="dialog" aria-label="導入のやり方">🧭<span class="setup-label"> 導入のやり方</span><span class="setup-dot" id="setup-dot" hidden></span></button>
       <button class="btn term-btn off" id="term-btn" type="button" aria-haspopup="menu" aria-label="ターミナル">⌨<span class="term-label"> ターミナル</span></button>
+      <button class="btn attention-btn" id="attention-btn" type="button" aria-label="操作待ち 0件">🔔<span class="attention-label"> 操作待ち</span> <b>0</b></button>
       <div id="status-summary" aria-live="polite"></div>
       <button class="btn" id="notify-toggle" type="button">🔕 通知オフ</button>
       <div id="layout-controls">
@@ -64,6 +65,25 @@
       <aside id="hud-sidebar" class="dock-area" data-area="side">
         <div id="tab-bar" class="dock-tabs" role="tablist"></div>
         <div class="dock-body">
+
+        <!-- docs/design/19-multi-project-and-approval.md §5.6 (public/js/attention.js) -->
+        <div id="tab-attention" class="tab-panel" hidden>
+          <div id="attention-msg" role="status" hidden></div>
+          <p id="attention-note" class="at-note" hidden></p>
+          <p id="attention-empty" class="hint" hidden>操作を待っているものはありません。全プロジェクトの許可待ち・質問・次の指示待ちが、ここに出ます。</p>
+          <section hidden><h2>許可待ち</h2><div id="attention-open"></div></section>
+          <section hidden><h2>端末で答えるもの</h2><div id="attention-terminal"></div></section>
+          <section hidden><h2>次の指示待ち</h2><div id="attention-idle"></div></section>
+          <details class="at-settings">
+            <summary>画面からの許可・拒否: <b id="approval-state">オフ</b></summary>
+            <label class="at-check"><input type="checkbox" id="approval-enabled" /> この一覧から許可・拒否できるようにする</label>
+            <p class="at-sub">許可すると、Claude Code がその操作をすぐに実行します。内容を確かめてから押してください。オフのときは、今までどおり端末で答えます。端末で先に許可した操作は、終わるまで一覧に残ることがあります。</p>
+            <div class="row"><label for="approval-wait">サブエージェントの返事を待つ秒数</label>
+              <input type="number" id="approval-wait" min="0" max="300" step="1" />
+              <button class="btn" type="button" id="approval-wait-save">保存</button></div>
+            <p class="at-sub">待っている間、サブエージェントの確認画面は端末に出ません。過ぎると端末に出ます。0 にすると、すぐ端末に出ます。</p>
+          </details>
+        </div>
 
         <div id="tab-agents" class="tab-panel">
           <div class="agents-head">
@@ -186,6 +206,7 @@
   </dialog>
   <!-- 用語説明の小窓（glossary.js） -->
   <div id="term-pop" class="term-pop" role="tooltip" hidden></div>
+  <button id="attention-toast" class="attention-toast" type="button" aria-live="polite" hidden></button>
   <div id="term-toast" class="term-toast" role="status" hidden></div>
   <script type="module" src="/js/main.js"></script>
 </body>

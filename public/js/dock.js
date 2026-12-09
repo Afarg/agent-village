@@ -1,7 +1,7 @@
 // VS Code style movable tabs — docs/design/17-dashboard-terminal.md §7.2.
 //
 // Two places hold tabs: the right sidebar ("side") and the panel under the
-// office ("bottom"). "エージェント" and "部屋" are fixed tabs that can only be
+// office ("bottom"). "操作待ち", "エージェント" and "部屋" are fixed tabs that can only be
 // moved; terminal tabs are added/removed by terminal.js. A tab's panel element
 // is moved with appendChild — never rebuilt — so code that looks elements up
 // by id keeps working wherever the tab lives.
@@ -11,7 +11,8 @@
 
 const STORE_KEY = "agentVillage.dock";
 const AREAS = ["side", "bottom"];
-const FIXED = ["agents", "rooms"];
+const FIXED = ["attention", "agents", "rooms"];
+const FIXED_LABEL = { attention: "操作待ち", agents: "エージェント", rooms: "部屋" };
 const LABEL = { side: "サイドバー", bottom: "下のパネル" };
 
 const tabs = new Map(); // id -> { id, label, labelHTML, el, closable, kind, onClose, onRename, onMenu }
@@ -32,7 +33,7 @@ function load() {
     // Fixed tabs must each live in exactly one area; anything else (terminal
     // ids from an earlier visit) is re-added when terminal.js registers it.
     for (const a of AREAS) s[a] = Array.isArray(s[a]) ? s[a].filter((id) => FIXED.includes(id)) : [];
-    for (const id of FIXED) if (!s.side.includes(id) && !s.bottom.includes(id)) s.side.push(id);
+    for (const id of FIXED) if (!s.side.includes(id) && !s.bottom.includes(id)) s.side[id === "attention" ? "unshift" : "push"](id); // a layout saved before 操作待ち existed
     s.side = [...new Set(s.side)];
     s.bottom = [...new Set(s.bottom.filter((id) => !s.side.includes(id)))];
     if (!AREAS.includes(s.termArea)) s.termArea = "bottom";
@@ -409,9 +410,9 @@ function openMenu(id, x, y) {
 }
 
 export function initDock() {
-  for (const id of FIXED) {
-    registerTab({ id, label: id === "agents" ? "エージェント" : "部屋", el: document.getElementById(id === "agents" ? "tab-agents" : "tab-rooms"), area: "side" });
-  }
+  // All at once, then one render (at the end): rendering with only some of them
+  // known would replace the remembered active tab with the first one.
+  for (const id of FIXED) tabs.set(id, { id, label: FIXED_LABEL[id], el: document.getElementById(`tab-${id}`), closable: false, kind: "fixed" });
   initSplitters();
   initDrag();
   document.addEventListener("pointerdown", (e) => {

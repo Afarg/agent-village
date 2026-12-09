@@ -13,7 +13,13 @@ const DISMISS_KEY = "agentVillage.setupDismissed"; // { [projectRoot]: true }
 const EVENT_INFO = {
   SubagentStart: { term: "subagentStart", what: "キャラが机に移動し「作業中」になる" },
   SubagentStop: { term: "subagentStop", what: "完了の報告が出て、休憩所に戻る" },
-  PermissionRequest: { term: "permissionRequest", what: "「許可を待っています」の吹き出しが出る" },
+  PermissionRequest: { term: "permissionRequest", what: "「許可を待っています」の吹き出しと、操作待ちの一覧に出る" },
+  SessionStart: { what: "会話が始まったことが分かる" },
+  UserPromptSubmit: { what: "会話の名前（指示の先頭40文字）と、作業中になったことが分かる" },
+  Stop: { what: "会話が次の指示を待っていることが分かる" },
+  Notification: { what: "会話が入力を待ったままになっていることが分かる" },
+  SessionEnd: { what: "終わった会話が、操作待ちの一覧から消える" },
+  PostToolUse: { what: "端末で許可した項目が、操作待ちの一覧から消える" },
 };
 
 let status = null;
@@ -59,19 +65,20 @@ function renderDot() {
   const dot = document.getElementById("setup-dot");
   const btn = document.getElementById("setup-open-btn");
   if (!status) return;
-  const level = !status.requiredOk ? "missing" : !status.allOk ? "partial" : "";
+  const level = !status.requiredOk ? "missing" : !status.allOk || status.outdated ? "partial" : "";
   dot.hidden = !level;
   dot.className = `setup-dot ${level}`;
   btn.title = !status.requiredOk
     ? "フックが未導入です。エージェントの動きは表示されません"
-    : !status.allOk
-      ? "フックの一部（許可待ちの合図）が未導入です"
+    : !status.allOk || status.outdated
+      ? "フックの一部が未導入です。操作待ちの一覧に出ないものがあります"
       : "フックは導入済みです。キャラの見た目の作り方もここにあります";
 }
 
 // ------------------------------------------------------------ hooks tab ---
 function eventState(e) {
-  const working = e.installed.find((i) => i.scriptFound);
+  const working = e.installed.find((i) => i.scriptFound && i.current) || e.installed.find((i) => i.scriptFound);
+  if (working && !working.current) return `<span class="cfg-state off">更新が必要</span><span class="cfg-meta">${escapeHtml(working.file)}</span>`;
   if (working) return `<span class="cfg-state ok">導入済み</span><span class="cfg-meta">${escapeHtml(working.file)}</span>`;
   if (e.installed.length)
     return `<span class="cfg-state err">プログラムが見つかりません</span><span class="cfg-meta">${escapeHtml(e.installed[0].file)} に書かれた場所に Agent Village がありません（移動した？）。「導入する」で今の場所に直せます</span>`;
@@ -107,7 +114,7 @@ function previewHtml() {
   const p = pending.preview;
   const what =
     pending.action === "install"
-      ? [p.added.length ? `追加する合図: ${p.added.map(escapeHtml).join("・")}` : "", p.updated.length ? `場所を直す合図: ${p.updated.map(escapeHtml).join("・")}` : ""].filter(Boolean).join("<br />")
+      ? [p.added.length ? `追加する合図: ${p.added.map(escapeHtml).join("・")}` : "", p.updated.length ? `新しい内容に直す合図: ${p.updated.map(escapeHtml).join("・")}` : ""].filter(Boolean).join("<br />")
       : `取り除く合図: ${p.removed.map(escapeHtml).join("・")}`;
   return `<div class="setup-preview">
     <b>${pending.action === "install" ? "この内容で導入します" : "この内容で解除します"}</b>
@@ -122,8 +129,8 @@ function previewHtml() {
 }
 
 function manualJson() {
-  const group = { matcher: "", hooks: [{ type: "command", command: status.command }] };
-  return JSON.stringify({ hooks: { SubagentStart: [group], SubagentStop: [group], PermissionRequest: [group] } }, null, 2);
+  const group = (e) => [{ matcher: e.matcher, hooks: [{ type: "command", command: status.command, ...e.extra }] }];
+  return JSON.stringify({ hooks: Object.fromEntries(status.events.map((e) => [e.event, group(e)])) }, null, 2);
 }
 
 function hooksTabHtml() {
@@ -131,14 +138,16 @@ function hooksTabHtml() {
   const installedFiles = [...new Set(status.events.flatMap((e) => e.installed.filter((i) => i.scope === "project").map((i) => i.file)))];
   const removable = status.targets.filter((t) => installedFiles.includes(t.label) && !t.error);
   const userOnly = status.events.some((e) => e.installed.some((i) => i.scope === "user"));
-  const lead = status.requiredOk
+  const lead = status.requiredOk && (!status.allOk || status.outdated)
+    ? `<div class="setup-banner warn">フックの更新が必要です。キャラは今までどおり動きますが、「操作待ち」の一覧に出ない会話があります。下の「変更内容を確認する」から更新できます。</div>`
+    : status.requiredOk
     ? `<div class="setup-banner ok">✅ フックは導入済みです。Claude Code でエージェントが動くと、オフィスのキャラも動きます。</div>`
     : `<div class="setup-banner warn">このプロジェクトには、まだフックが入っていません。このままでは、エージェントが仕事をしてもキャラは動きません。</div>`;
 
   return `${lead}
     <section class="setup-sec">
       <h3>これは何をするもの？</h3>
-      <p>Agent Village は、Claude Code が出す「合図」を受け取って、キャラを動かしています。合図を受け取るには、Claude Code の設定ファイルに${term("hooks", "フック")}を3つ登録します。下のボタンを押すと、アプリが登録します。</p>
+      <p>Agent Village は、Claude Code が出す「合図」を受け取って、キャラを動かしています。合図を受け取るには、Claude Code の設定ファイルに${term("hooks", "フック")}を登録します。下のボタンを押すと、アプリが登録します。</p>
     </section>
     <section class="setup-sec">
       <h3>今の状態</h3>
@@ -147,7 +156,7 @@ function hooksTabHtml() {
     </section>
     <section class="setup-sec">
       <h3>${status.allOk ? "設定し直す" : "自動で導入する"}</h3>
-      <p class="cfg-meta">書き込み先（${term("settingsFiles", "設定ファイル")}）を選んでください。足りない合図だけを書き足します。</p>
+      <p class="cfg-meta">書き込み先（${term("settingsFiles", "設定ファイル")}）を選んでください。足りない合図を書き足し、古い書き方は新しくします。</p>
       <div class="setup-targets">${targetPicker()}</div>
       ${pending ? previewHtml() : `<div class="setup-actions"><button class="btn btn-primary" type="button" data-setup-do="preview-install" ${status.allOk && status.events.every((e) => e.installed.some((i) => i.current)) ? "disabled" : ""}>変更内容を確認する</button></div>`}
       <div id="setup-msg">${message}</div>
@@ -171,7 +180,7 @@ function hooksTabHtml() {
     }
     <details class="setup-sec setup-manual">
       <summary>手で設定する場合</summary>
-      <p>プロジェクトの ${code(".claude/settings.local.json")}（自分の PC だけ）か ${code(".claude/settings.json")}（チームで共有）に、次の内容を書き足します。すでに ${code('"hooks"')} があるときは、その中に3つの合図を足してください。</p>
+      <p>プロジェクトの ${code(".claude/settings.local.json")}（自分の PC だけ）か ${code(".claude/settings.json")}（チームで共有）に、次の内容を書き足します。すでに ${code('"hooks"')} があるときは、その中に下の合図を足してください。</p>
       <pre class="setup-code" id="setup-manual-json">${escapeHtml(manualJson())}</pre>
       <button class="btn" type="button" data-setup-do="copy">コピー</button><span id="setup-copy-msg" class="cfg-meta"></span>
     </details>`;

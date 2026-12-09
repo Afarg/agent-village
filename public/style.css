@@ -3133,3 +3133,233 @@ button.tl-name:hover {
     pointer-events: none;
   }
 }
+
+/* ---- 操作待ち (docs/design/19-multi-project-and-approval.md §5.6) ---- */
+.attention-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.attention-btn.has {
+  background: var(--accent);
+  border-color: var(--wood-100);
+  color: var(--wood-900);
+  font-weight: 700;
+}
+
+/* 対応が必要なものはありません: gives way to the counts when the header is crowded */
+#status-summary .sum-quiet {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1800px) {
+  .attention-label {
+    display: none;
+  }
+}
+
+@media (min-width: 961px) and (max-width: 1100px) {
+  .app-name,
+  #server-time {
+    display: none;
+  }
+}
+
+#tab-attention h2 {
+  margin: 12px 0 6px;
+}
+
+#tab-attention section[hidden],
+#tab-attention .at-deny[hidden],
+#tab-attention .at-actions[hidden] {
+  display: none;
+}
+
+.at-card {
+  position: relative;
+  padding: 10px;
+  margin-bottom: 8px;
+  background: var(--inset);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.at-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.at-project {
+  padding: 2px 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--wood-100);
+  text-decoration: underline;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.at-name {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.at-time {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.at-sub,
+.at-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.at-label {
+  margin-top: 6px;
+}
+
+.at-code {
+  margin: 2px 0 0;
+  padding: 8px;
+  max-height: 220px;
+  overflow: auto;
+  background: rgba(10, 6, 3, 0.55);
+  border-radius: 6px;
+  font: 12.5px/1.5 "Cascadia Mono", Consolas, Menlo, "MS Gothic", monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+
+.at-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.at-actions .btn {
+  min-height: 34px;
+}
+
+.at-actions .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.at-allow {
+  background: #4b7239;
+  border-color: #8fbb78;
+  color: #fff;
+  font-weight: 700;
+}
+
+.at-no {
+  background: #963a27;
+  border-color: #d98570;
+  color: #fff;
+  font-weight: 700;
+}
+
+.at-reason-input,
+#approval-wait {
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--inset);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.at-reason-input {
+  width: 100%;
+  margin-top: 2px;
+}
+
+.at-idle {
+  padding-right: 36px;
+}
+
+.at-x {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+  background: none;
+  border: 0;
+  color: var(--text-muted);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.at-done {
+  border-color: #8fbb78;
+}
+
+.at-done.error {
+  border-color: var(--danger);
+}
+
+.at-note {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+
+.at-settings {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.at-settings summary {
+  cursor: pointer;
+}
+
+.at-check {
+  display: block;
+  margin: 8px 0 4px;
+}
+
+#approval-wait {
+  width: 76px;
+  flex: 0 0 auto;
+}
+
+.attention-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 10px 14px;
+  background: var(--plaster);
+  color: var(--wood-900);
+  border: 3px solid var(--accent);
+  border-radius: 10px;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.attention-toast[hidden] {
+  display: none;
+}

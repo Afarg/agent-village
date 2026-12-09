@@ -27,6 +27,13 @@ function focusAgent(agentId) {
 
 // --------------------------------------------------------- summary bar ---
 let baseTitle = "";
+let attentionCount = 0; // waits of all projects (attention.js)
+
+export function setAttentionCount(n) {
+  if (n === attentionCount) return;
+  attentionCount = n;
+  renderSummary();
+}
 
 function renderSummary() {
   const el = document.getElementById("status-summary");
@@ -79,7 +86,8 @@ function renderSummary() {
   }
 
   // The tab title carries the wait count so it shows in the browser's tab strip.
-  document.title = waiting.length ? `(${waiting.length}) 🔒 ${baseTitle}` : baseTitle;
+  const waits = Math.max(waiting.length, attentionCount);
+  document.title = waits ? `(${waits}) 🔒 ${baseTitle}` : baseTitle;
 }
 
 // The project switcher (projects.js) puts the project name in the title so
@@ -143,7 +151,8 @@ async function onToggleClick() {
   renderToggle();
 }
 
-function notify(tag, title, body, agentId) {
+// target: an agentId to focus, or a function to run when the notice is clicked.
+export function notify(tag, title, body, target) {
   // Only while the user is looking elsewhere; on screen the bar already shows it.
   if (!notifyEnabled() || (!document.hidden && document.hasFocus())) return;
   try {
@@ -151,7 +160,8 @@ function notify(tag, title, body, agentId) {
     const n = new Notification(title, { body, tag });
     n.onclick = () => {
       window.focus();
-      focusAgent(agentId);
+      if (typeof target === "function") target();
+      else focusAgent(target);
       n.close();
     };
     n.onclose = () => {

@@ -114,7 +114,18 @@ function createGuard({ port, bindHost, tokenFile }) {
     return null;
   }
 
+  // For the hook endpoints (docs/design/19 §5.5): a local program that can read
+  // the token file. Browsers always send Origin on POST, so they never qualify.
+  function hookAllowed(req, { requireToken }) {
+    if (!loopback || !hostAllowed(req) || req.headers.origin) return false;
+    if (!requireToken) return true;
+    const given = Buffer.from(String(req.headers.authorization || ""));
+    const expected = Buffer.from(`Bearer ${token}`);
+    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+  }
+
   return {
+    hookAllowed,
     token,
     loopback,
     cookieName,

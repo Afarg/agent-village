@@ -264,6 +264,9 @@ class Store {
       window.location.reload();
     });
 
+    // docs/design/19 §5.5: only a signal; attention.js fetches the list itself.
+    es.addEventListener("attention-changed", () => this.emit("attention-changed", {}));
+
     es.addEventListener("village-settings-changed", (ev) => {
       const msg = JSON.parse(ev.data);
       this.setStaleAfterMinutes(msg.settings?.display?.staleAfterMinutes);

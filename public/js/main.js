@@ -11,6 +11,7 @@ import { initGlossary } from "./glossary.js";
 import { initSetup } from "./setup.js";
 import { initDock } from "./dock.js";
 import { initTerminal } from "./terminal.js";
+import { initAttention } from "./attention.js";
 
 async function bootstrap() {
   initLayoutControls();
@@ -18,6 +19,7 @@ async function bootstrap() {
   initGlossary();
   initHud();
   initAlerts();
+  initAttention();
   initProjects();
   initConfig();
   await initUnread();

@@ -107,7 +107,9 @@ node -e "console.log(JSON.stringify(JSON.parse(require('fs').readFileSync('.clau
 
 ### 5.2 一部の連携だけ止める（例: 権限待ち吹き出し機能だけ切る）
 
-`hooks.PermissionRequest` のキーだけを削除し、`SubagentStart`/`SubagentStop` は残す。他の連携（開始/終了に応じたキャラクター移動）は動き続ける。
+画面からの許可・拒否だけを止めるときは、フックは消さず、「操作待ち」タブの下の設定をオフにする。待っていた分もすぐ端末に戻る。
+
+吹き出しと許可待ちの一覧も止めるときは、`hooks.PermissionRequest` のキーだけを削除し、`SubagentStart`/`SubagentStop` は残す。他の連携（開始/終了に応じたキャラクター移動）は動き続ける。
 
 ```jsonc
 {
@@ -121,7 +123,7 @@ node -e "console.log(JSON.stringify(JSON.parse(require('fs').readFileSync('.clau
 
 ### 5.3 連携を完全に解除する
 
-`hooks` オブジェクトの中身（`SubagentStart`/`SubagentStop`/`PermissionRequest`）をすべて削除する。`hooks` キーの中に他の（Agent Village と無関係な）フックが同居している場合は、それらは残し、Agent Village 関連のキーだけを消すこと。
+「導入のやり方」→「① フックの導入」の「外す」を使う。手で行うときは、`hooks` の中で `agent-village-hook.js` を呼んでいる登録（最大9つ）をすべて削除する。`hooks` キーの中に他の（Agent Village と無関係な）フックが同居している場合は、それらは残し、Agent Village 関連のキーだけを消すこと。
 
 解除しても既存の `agents/state/*.json` は残る（次にhookが発火しなくなるだけ）。キャラクターの状態を完全にリセットしたい場合は、対象プロジェクトの `agents/state/*.json` を削除してよい（自動生成物であり、プロジェクトのコードには影響しない）。
 

@@ -13,8 +13,18 @@ const HOOK_MARK = "agent-village-hook";
 const EVENTS = [
   { event: "SubagentStart", required: true },
   { event: "SubagentStop", required: true },
-  { event: "PermissionRequest", required: false },
+  // timeout: the hook keeps waiting for an answer from the dashboard (docs/design/19 §5.3).
+  { event: "PermissionRequest", required: false, extra: { timeout: 3600 } },
+  // The conversation itself, for the 操作待ち list (docs/design/19 §5.2).
+  { event: "SessionStart", required: false },
+  { event: "UserPromptSubmit", required: false },
+  { event: "Stop", required: false },
+  { event: "Notification", required: false, matcher: "idle_prompt" },
+  { event: "SessionEnd", required: false },
+  // async: runs after every tool use and must never hold up the work.
+  { event: "PostToolUse", required: false, extra: { async: true } },
 ];
+const upToDate = (h, command, extra = {}) => h.command === command && Object.entries(extra).every(([k, v]) => h[k] === v);
 const TARGETS = {
   local: { name: "settings.local.json", label: ".claude/settings.local.json" },
   shared: { name: "settings.json", label: ".claude/settings.json" },
@@ -73,7 +83,7 @@ function villageHooks(data) {
     for (const g of groups) {
       if (!isObj(g) || !Array.isArray(g.hooks)) continue;
       for (const h of g.hooks) {
-        if (isObj(h) && typeof h.command === "string" && h.command.includes(HOOK_MARK)) (out[event] = out[event] || []).push(h.command);
+        if (isObj(h) && typeof h.command === "string" && h.command.includes(HOOK_MARK)) (out[event] = out[event] || []).push(h);
       }
     }
   }
@@ -86,15 +96,16 @@ function status(root, installRoot) {
     const r = readSettings(c.file);
     return { ...c, exists: r.exists, error: r.error || null, hooks: r.error ? {} : villageHooks(r.data) };
   });
-  const events = EVENTS.map(({ event, required }) => {
+  const events = EVENTS.map(({ event, required, matcher, extra }) => {
     const installed = [];
     for (const f of files) {
-      for (const cmd of f.hooks[event] || []) {
+      for (const h of f.hooks[event] || []) {
+        const cmd = h.command;
         const script = scriptPathOf(cmd);
-        installed.push({ file: f.label, scope: f.scope, command: cmd, scriptFound: !!script && fs.existsSync(script), current: cmd === command });
+        installed.push({ file: f.label, scope: f.scope, command: cmd, scriptFound: !!script && fs.existsSync(script), current: upToDate(h, command, extra) });
       }
     }
-    return { event, required, installed };
+    return { event, required, matcher: matcher || "", extra: extra || {}, installed };
   });
   const ok = (e) => e.installed.some((i) => i.scriptFound);
   return {
@@ -106,6 +117,8 @@ function status(root, installRoot) {
     events,
     requiredOk: events.filter((e) => e.required).every(ok),
     allOk: events.every(ok),
+    // installed by an older version: works, but without the newer settings
+    outdated: events.some((e) => ok(e) && !e.installed.some((i) => i.current)),
     targets: files
       .filter((f) => f.scope === "project")
       .map(({ id, label, exists, error }) => ({ id, label, exists, error })),
@@ -118,7 +131,7 @@ function planInstall(data, command) {
   if (!isObj(next.hooks)) next.hooks = {};
   const added = [];
   const updated = [];
-  for (const { event } of EVENTS) {
+  for (const { event, matcher, extra } of EVENTS) {
     const groups = Array.isArray(next.hooks[event]) ? next.hooks[event] : (next.hooks[event] = []);
     let found = false;
     for (const g of groups) {
@@ -126,16 +139,16 @@ function planInstall(data, command) {
       for (const h of g.hooks) {
         if (isObj(h) && typeof h.command === "string" && h.command.includes(HOOK_MARK)) {
           found = true;
-          // an older install location: point it at this one
-          if (h.command !== command) {
-            h.command = command;
+          // an older install location or version: bring it up to date
+          if (!upToDate(h, command, extra)) {
+            Object.assign(h, extra, { command });
             updated.push(event);
           }
         }
       }
     }
     if (!found) {
-      groups.push({ matcher: "", hooks: [{ type: "command", command }] });
+      groups.push({ matcher: matcher || "", hooks: [{ type: "command", command, ...extra }] });
       added.push(event);
     }
   }

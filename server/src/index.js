@@ -32,6 +32,9 @@ const villageSettings = require("./lib/villageSettings");
 const { WebSocketServer } = require("ws");
 const { createGuard } = require("./lib/accessGuard");
 const terminals = require("./lib/terminalManager");
+const live = require("./lib/liveStore");
+const { hello, helloMac } = require("./lib/hookClient");
+const { createAttention } = require("./lib/attention");
 
 // See docs/design/04-multi-project-integration.md for the install-root vs.
 // target-root split this implements.
@@ -65,7 +68,7 @@ const HOST = process.env.HOST || "127.0.0.1";
 const guard = createGuard({
   port: PORT,
   bindHost: HOST,
-  tokenFile: process.env.AGENT_VILLAGE_TOKEN_FILE || path.join(INSTALL_ROOT, ".agent-village", "access-token.json"),
+  tokenFile: live.tokenFile(),
 });
 
 // AGENT_VILLAGE_REGISTRY_FILE exists for tests, so they never touch the real list.
@@ -439,6 +442,31 @@ const app = express();
 const upload = multer({ storage: multer.memoryStorage() });
 app.use(guard.hostGuard);
 app.use(guard.tokenBootstrap);
+
+// ---- permission requests from the hook (docs/design/19 §5.5) -------------------------------------------------
+// Before express.json(): these bodies can be larger than its 100KB default, and
+// nothing is parsed until the caller has been checked.
+const attention = createAttention({
+  settingsFile: path.join(live.dataDir(), "approvals.json"),
+  // Only "something changed": the event stream is not token-checked.
+  onChange: () => sendEvent("attention-changed", {}),
+});
+attention.start();
+
+const hookOnly = (requireToken) => (req, res, next) => (guard.hookAllowed(req, { requireToken }) ? next() : res.status(403).json({ error: "forbidden" }));
+
+app.post("/api/hook/hello", hookOnly(false), express.json({ limit: "1kb" }), (req, res) => {
+  const nonce = req.body && req.body.nonce;
+  if (typeof nonce !== "string" || !/^[0-9a-f]{32}$/.test(nonce)) return res.status(400).json({ error: "bad nonce" });
+  const { enabled, subagentWaitSec } = attention.settings();
+  res.json({ mac: helloMac(guard.token, Number(PORT), nonce), approvals: enabled, subagentWaitSec, viewers: clients.size });
+});
+
+app.post("/api/hook/permission", hookOnly(true), express.json({ limit: "3mb" }), (req, res) => {
+  const refused = attention.register(req.body, res);
+  if (refused) res.status(refused.status).json({ error: refused.error });
+});
+
 app.use(express.json());
 
 app.get("/api/snapshot", (req, res) => {
@@ -1047,6 +1075,62 @@ app.post("/api/projects/switch", async (req, res) => {
 });
 
 
+// ---- things waiting for the user, all projects (docs/design/19 §5) --------------------------------------
+function describeWaitProject(root) {
+  if (!root) return { path: "", label: "（不明）", registered: false, current: false };
+  const entry = projectRegistry.find(root);
+  const full = projectRegistry.normalize(root);
+  return { path: full, label: (entry && entry.label) || path.basename(full) || full, registered: !!entry, current: projectRegistry.samePath(full, TARGET_ROOT) };
+}
+
+// Same checks as the terminal: approving a command is running a command.
+function approvalDenied(req, requireOrigin) {
+  const denied = guard.checkTerminalAccess(req, { requireOrigin });
+  if (denied && denied.reason === "not-loopback") return { ...denied, message: "LAN に公開して起動しているため、画面からは許可できません（HOST を 127.0.0.1 にしてください）" };
+  return denied;
+}
+
+app.get("/api/attention", (req, res) => {
+  const denied = approvalDenied(req, false);
+  res.set("Cache-Control", "no-store");
+  res.json({ ...attention.snapshot({ withContent: !denied, describeProject: describeWaitProject }), access: denied ? denied.reason : "ok", accessMessage: denied ? denied.message : null });
+});
+
+function approvalGate(req, res) {
+  if (!req.is("application/json")) {
+    res.status(415).json({ error: "JSON で送ってください" });
+    return false;
+  }
+  const denied = approvalDenied(req, true);
+  if (denied) res.status(denied.status).json({ error: denied.message, reason: denied.reason });
+  return !denied;
+}
+
+app.post("/api/attention/:requestId/answer", async (req, res) => {
+  if (!approvalGate(req, res)) return;
+  const r = await attention.answer(req.params.requestId, req.body || {});
+  if (r.error) return res.status(r.status).json({ error: r.error, reason: r.reason });
+  res.json({ ok: true });
+});
+
+// Only takes an entry off the list; the conversation itself is not touched.
+app.post("/api/attention/dismiss", (req, res) => {
+  if (!approvalGate(req, res)) return;
+  if (!attention.dismiss(req.body || {})) return res.status(404).json({ error: "その項目は消せません" });
+  res.json({ ok: true });
+});
+
+app.put("/api/approvals/settings", (req, res) => {
+  if (!approvalGate(req, res)) return;
+  try {
+    const r = attention.updateSettings(req.body || {});
+    if (r.error) return res.status(400).json({ error: r.error });
+    res.json(r);
+  } catch (err) {
+    res.status(500).json({ error: `設定を保存できませんでした: ${err.message}` });
+  }
+});
+
 // ---- embedded terminal (docs/design/17-dashboard-terminal.md) ----------------------------------------------
 // The on/off switch belongs to this installation, not to a project: it decides
 // whether this PC's dashboard may run programs at all (§8.1, off by default).
@@ -1199,6 +1283,27 @@ const server = app.listen(PORT, HOST, () => {
 
   if (process.env.AGENT_VILLAGE_AUTO_OPEN === "1") openBrowser(guard.urlWithToken(`http://localhost:${PORT}`));
 });
+
+// Tells the hook where to ask (docs/design/19 §5.5). With two servers started
+// from the same folder, the first one keeps the job until it stops.
+async function claimHooks() {
+  const cur = live.readJson(live.serverFile());
+  if (cur && cur.pid === process.pid && cur.port === Number(PORT)) return;
+  if (cur && (await hello(cur.port, guard.token))) return;
+  try {
+    live.writeJson(live.serverFile(), { port: Number(PORT), pid: process.pid, startedAt: new Date().toISOString() });
+  } catch (err) {
+    console.warn(`[attention] could not write server.json: ${err.message}`);
+  }
+}
+if (guard.loopback) {
+  server.once("listening", claimHooks);
+  setInterval(claimHooks, 10000).unref();
+  process.on("exit", () => {
+    const cur = live.readJson(live.serverFile());
+    if (cur && cur.pid === process.pid) fs.rmSync(live.serverFile(), { force: true });
+  });
+}
 
 // WebSocket for the terminal panel (§5): same port as the HTTP server.
 const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });

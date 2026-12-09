@@ -15,19 +15,24 @@
 // Skipping that correlation keeps this script simple and always-correct
 // rather than occasionally wrong.
 //
-// SAFETY (docs/design/06-permission-wait-bubble.md §7.1): unlike
-// SubagentStart/SubagentStop, PermissionRequest is a decision-capable hook —
-// Claude Code honors a `{"hookSpecificOutput":{"decision":{"behavior":...}}}`
-// JSON on stdout, and exit code 2 blocks the permission prompt from ever
-// showing. This script must stay a pure observer: never write to stdout,
-// and never call process.exit() with a non-zero code (the top-level
-// main().catch() below intentionally does not call process.exit, so an
-// unexpected error still exits 0 and the real permission dialog is
-// unaffected).
+// SAFETY (docs/design/06 §7.1, docs/design/19 §5.5): PermissionRequest is a
+// decision-capable hook — Claude Code honors a
+// `{"hookSpecificOutput":{"decision":{"behavior":...}}}` JSON on stdout, and
+// exit code 2 blocks the permission prompt from ever showing. stdout is written
+// in exactly one place (writeDecision), only with an answer the user gave in
+// the dashboard, received from a server that proved it knows the access token.
+// In every other case — server stopped, feature off, any error — nothing is
+// printed and the exit code is 0, so the terminal's own prompt decides. Other
+// events must never print either: SessionStart/UserPromptSubmit output would
+// be added to Claude's context.
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { slugify } = require(path.join(__dirname, "..", "server", "src", "lib", "agentDefs.js"));
 const villageSettings = require(path.join(__dirname, "..", "server", "src", "lib", "villageSettings.js"));
+
+const live = require(path.join(__dirname, "..", "server", "src", "lib", "liveStore.js"));
+const hookClient = require(path.join(__dirname, "..", "server", "src", "lib", "hookClient.js"));
 
 const DELAYED_IDLE_FLAG = "--delayed-idle";
 const IDLE_DELAY_MS = 5000;
@@ -45,7 +50,7 @@ function atomicWrite(file, obj) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), "utf8");
-  fs.renameSync(tmp, file);
+  live.retryBusy(() => fs.renameSync(tmp, file));
 }
 
 function stateFilePath(projectRoot, agentId) {
@@ -226,6 +231,119 @@ function handlePermissionRequest(payload, projectRoot) {
   });
 }
 
+// ---- conversations and waits of all projects (docs/design/19 §5.1-§5.5) ------
+const MAX_INPUT_BYTES = 2 * 1024 * 1024;
+const KIND = { AskUserQuestion: "question", ExitPlanMode: "plan" };
+
+function updateSession(payload, projectRoot, patch) {
+  const now = nowIso();
+  live.writeSession({
+    v: 1,
+    sessionId: payload.session_id,
+    title: null,
+    startedAt: now,
+    ...live.readSession(payload.session_id),
+    project: path.resolve(projectRoot),
+    updatedAt: now,
+    ...patch,
+  });
+}
+
+function trackSession(payload, projectRoot) {
+  const id = payload.session_id;
+  if (!live.validId(id)) return;
+  const event = payload.hook_event_name;
+  if (event === "SessionStart") {
+    // Compaction happens in the middle of work and does not end it.
+    if (payload.source !== "compact") updateSession(payload, projectRoot, { status: "waiting_input" });
+  } else if (event === "UserPromptSubmit") {
+    const title = live.titleFromPrompt(payload.prompt);
+    live.clearWaits(id, null);
+    updateSession(payload, projectRoot, { status: "working", ...(title ? { title } : {}) });
+  } else if (event === "Stop") {
+    // Stop also fires while subagents keep working in the background.
+    const busy = Array.isArray(payload.background_tasks) && payload.background_tasks.some((t) => t && t.type === "subagent" && t.status === "running");
+    live.clearWaits(id, null);
+    updateSession(payload, projectRoot, { status: busy ? "working" : "waiting_input" });
+  } else if (event === "Notification" && payload.notification_type === "idle_prompt") {
+    live.clearWaits(id, null);
+    updateSession(payload, projectRoot, { status: "waiting_input" });
+  } else if (event === "SessionEnd") {
+    live.clearWaits(id);
+    live.remove("sessions", id);
+  } else if (event === "SubagentStop" && payload.agent_id) {
+    live.clearWaits(id, payload.agent_id);
+  }
+}
+
+// The character's bubble goes away as soon as the question is settled.
+function clearPendingPermission(payload, projectRoot) {
+  const agentId = slugify(payload.agent_type || "");
+  if (!agentId) return;
+  const file = stateFilePath(projectRoot, agentId);
+  const cur = readExistingState(file);
+  if (!cur || !cur.pendingPermission) return;
+  const { pendingPermission, ...rest } = cur;
+  atomicWrite(file, { ...rest, updatedAt: nowIso() });
+}
+
+function handlePostToolUse(payload, projectRoot) {
+  const id = payload.session_id;
+  if (!live.validId(id) || !live.list("waits").some((w) => w.sessionId === id)) return; // the usual case
+  const hash = live.inputHash(String(payload.tool_name || ""), payload.tool_input, live.readToken());
+  const gone = live.clearWaits(id, payload.agent_id || null, (w) => w.inputHash === hash);
+  if (gone.length) clearPendingPermission(payload, projectRoot);
+}
+
+function writeDecision(decision) {
+  return new Promise((resolve) => {
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }), resolve);
+  });
+}
+
+async function askDashboard(payload, projectRoot) {
+  if (!live.validId(payload.session_id)) return;
+  const token = live.readToken();
+  const tool = String(payload.tool_name || "");
+  const agentId = payload.agent_id || null;
+  const wait = {
+    v: 1,
+    requestId: crypto.randomBytes(16).toString("hex"),
+    sessionId: payload.session_id,
+    project: path.resolve(projectRoot),
+    agentId,
+    agentType: payload.agent_type ? String(payload.agent_type) : null,
+    tool,
+    kind: KIND[tool] || "permission",
+    inputHash: live.inputHash(tool, payload.tool_input, token),
+    requestedAt: nowIso(),
+  };
+  // One agent asks one thing at a time, so its earlier waits are settled.
+  live.clearWaits(wait.sessionId, agentId);
+  live.writeWait(wait);
+
+  const server = await hookClient.findServer(token);
+  if (!server) return;
+  const answerable =
+    server.approvals === true &&
+    wait.kind === "permission" &&
+    !!payload.tool_input &&
+    typeof payload.tool_input === "object" &&
+    Buffer.byteLength(JSON.stringify(payload.tool_input)) <= MAX_INPUT_BYTES;
+  // A subagent's prompt does not show in the terminal while this hook waits, so
+  // only wait when someone can actually answer in the dashboard.
+  if (agentId && (!answerable || !server.viewers || !server.subagentWaitSec)) return;
+
+  const limitMs = agentId ? (server.subagentWaitSec + 5) * 1000 : 3570 * 1000;
+  const reply = await hookClient.requestDecision(server, token, { wait, answerable, ...(answerable ? { input: payload.tool_input } : {}) }, limitMs);
+  if (!answerable || !reply) return;
+  if (reply.behavior === "allow") await writeDecision({ behavior: "allow" });
+  else if (reply.behavior === "deny") await writeDecision({ behavior: "deny", message: String(reply.message || "") });
+  else return;
+  live.remove("waits", wait.requestId);
+  clearPendingPermission(payload, projectRoot);
+}
+
 function handleDelayedIdle(file, agentId) {
   setTimeout(() => {
     try {
@@ -259,8 +377,17 @@ async function main() {
     return; // Malformed input — fail soft, never block the Claude Code turn.
   }
 
+  if (!payload || typeof payload !== "object") return;
+
   const projectRoot = process.env.CLAUDE_PROJECT_DIR || payload.cwd;
   if (!projectRoot) return;
+
+  // The list is an extra: if it fails, the records below must still be written.
+  try {
+    trackSession(payload, projectRoot);
+  } catch (err) {
+    process.stderr.write(`[agent-village-hook] session record failed: ${err.message}\n`);
+  }
 
   if (payload.hook_event_name === "SubagentStart") {
     handleSubagentStart(payload, projectRoot);
@@ -268,6 +395,9 @@ async function main() {
     handleSubagentStop(payload, projectRoot, __filename);
   } else if (payload.hook_event_name === "PermissionRequest") {
     handlePermissionRequest(payload, projectRoot);
+    await askDashboard(payload, projectRoot);
+  } else if (payload.hook_event_name === "PostToolUse") {
+    handlePostToolUse(payload, projectRoot);
   }
 }
 

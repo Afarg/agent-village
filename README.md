@@ -61,6 +61,7 @@ stateDiagram-v2
 - **ドット絵アートスタイル**: ポケモン金銀（GBC）期を基準にした見下ろし型・タイルグリッド・4方向スプライトのレトロなビジュアル（`docs/design/01-visual-concept.md`）。
 - **AIオフィス風の部屋**: 床・壁・敷物・家具・壁飾りをレイヤーで組み立てる暖色・木目調のモダンオフィス。部品ごとに差し替え可能で、画像のアップロードにも対応（`docs/design/09-ai-office-redesign.md`）。
 - **デスクトップ向け16:9レイアウトと全画面表示**: 横長の部屋配置を追加（モバイル用の配置も残している。`docs/design/14-desktop-layout.md`）。
+- **操作待ちの一覧と、画面からの許可・拒否**: 全プロジェクトの許可待ち・質問・次の指示待ちを1か所で見られる。設定でオンにすると、内容を確かめてその場で許可・拒否できる（初期設定はオフ。`docs/design/19`）。
 - **状況サマリーとブラウザ通知**: 許可待ち・エラー・未読を優先して表示し、気づきやすくする。
 - **一覧の部屋ごとグループ化と「応答なし？」表示**: 長く更新のない「作業中」のエージェントを検知する（しきい値は設定可。`docs/design/13-room-groups-and-stale.md`）。
 - **未読の報告管理と機械用ログ**: 報告を作業（コンテキスト）ごとにまとめ、既読管理・永続履歴を持つ（`docs/design/08`・`12`）。レポート画面のタイムラインで、誰がいつ作業していたかを横棒で見られる（`docs/design/18`）。
@@ -134,6 +135,8 @@ npm run demo
 }
 ```
 
+この3つで、キャラクターの動きと許可待ちの吹き出しが使える。「操作待ち」の一覧と画面からの許可・拒否には、ほかに6つのフックと待ち時間の指定が要るので、上のボタンで導入する（導入済みの場合も、同じボタンで更新できる）。
+
 詳細な導入手順・トラブルシューティングは `docs/manual-install-guide.md`（要点版）または `docs/setup.md`（詳細版）を参照。
 
 ### 主なAPI
@@ -146,6 +149,7 @@ npm run demo
 | `GET /api/config` | 「構成」画面用のプロジェクト構成（エージェント・スキル・フック等） |
 | `GET /api/reports` / `GET /api/reports/contexts` / `GET /api/reports/timeline` / `POST /api/reports/unread` | 報告の履歴・作業ごとのまとめ・期間内の作業・既読管理 |
 | `GET /POST /api/setup/hooks` | フックの導入状況の確認・自動設定 |
+| `GET /api/attention`、`POST /api/attention/:requestId/answer`、`POST /api/attention/dismiss`、`PUT /api/approvals/settings` | 操作待ちの一覧、許可・拒否、一覧から消す、承認の設定 |
 | `GET /PUT /api/village-settings` | 村の設定（応答なし？のしきい値、ログの保存場所など） |
 | `GET /POST /DELETE /api/projects`、`POST /api/projects/switch` | 監視対象プロジェクトの登録・削除・切替 |
 | `GET /api/decor`、`POST /DELETE /api/decor/:category`、`PUT /DELETE /api/rooms/:roomId/decor` | 部屋の部品ライブラリと、部屋ごとの部品の組み合わせ |
@@ -172,7 +176,7 @@ npm run demo
 | `docs/operations-guide.md` | 運用ガイド |
 | `docs/system-architecture.md` | システムアーキテクチャ |
 | `docs/project-status.md` | プロジェクト全体の現状・引き継ぎ（前段パイプライン①②の経緯が中心） |
-| `docs/design/` | 設計ドキュメント（01〜18）。ビジュアル・状態モデル・フック・AIオフィス化（09）・構成画面（10）・プロジェクト切替（11）・未読報告（12）・部屋グループ（13）・デスクトップ配置（14）・導入ガイドと用語説明（15）・ダッシュボード内ターミナル（17）・タイムライン（18） |
+| `docs/design/` | 設計ドキュメント（01〜19）。ビジュアル・状態モデル・フック・AIオフィス化（09）・構成画面（10）・プロジェクト切替（11）・未読報告（12）・部屋グループ（13）・デスクトップ配置（14）・導入ガイドと用語説明（15）・ダッシュボード内ターミナル（17）・タイムライン（18）・操作待ちと承認（19） |
 
 ## 既知の課題・改善計画
 

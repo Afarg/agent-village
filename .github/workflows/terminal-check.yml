@@ -1,4 +1,5 @@
-# Embedded terminal checks on Windows and macOS — docs/design/17-dashboard-terminal.md §9, §11.
+# Embedded terminal and approval checks on Windows and macOS — docs/design/17-dashboard-terminal.md §9, §11
+# and docs/design/19-multi-project-and-approval.md §10.
 # macOS can't be tested by hand (no Mac available), so this is where the macOS
 # code paths (login shell, process-group stop, node-pty prebuilds) are exercised.
 name: terminal-check
@@ -7,6 +8,7 @@ on:
   push:
     paths:
       - "server/**"
+      - "bin/**"
       - "public/js/terminal.js"
       - "public/js/dock.js"
       - "package.json"
@@ -33,3 +35,6 @@ jobs:
       # processes after the server exits. `claude` is not installed on CI, so
       # the --claude part is only run by hand on a developer machine.
       - run: node server/scripts/terminal-check.js
+      # The real hook against the real server: who may answer, every outcome, and
+      # silence (the terminal decides) whenever something is wrong.
+      - run: node server/scripts/approval-check.js

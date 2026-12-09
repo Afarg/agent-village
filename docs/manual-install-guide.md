@@ -149,6 +149,9 @@ agent-village --target "D:\other\project"
 - ファイルに既に `hooks` キーが存在する場合は、`SubagentStart`/`SubagentStop`/`PermissionRequest` の配列に追記する（既存の他のフックを上書きしないよう注意）。既に `permissions` 等の他のキーがある場合は、そのオブジェクトの兄弟キーとして `"hooks": { ... }` を追加すればよい。
 - `PermissionRequest` はサブエージェントがツールの実行許可待ちで止まっている間、キャラクターの頭上に「許可を待っています」の吹き出しを出す機能（`docs/design/06-permission-wait-bubble.md`）に使う。`SubagentStart`/`SubagentStop` だけ設定して `PermissionRequest` を省略しても他の機能に影響はない（吹き出しが出ないだけ）。
 
+- 「操作待ち」の一覧（全プロジェクトの許可待ち・質問・次の指示待ち）と、画面からの許可・拒否には、さらに `SessionStart`・`UserPromptSubmit`・`Stop`・`Notification`・`SessionEnd`・`PostToolUse` と、`PermissionRequest` の `timeout` の指定が要る。「導入のやり方」のボタンで入れるか、同じ画面の「手で設定する場合」の内容を写す。以前に3つだけ入れたプロジェクトも、同じボタンで更新できる。更新後は、動いている Claude Code を起動し直す。
+- 画面からの許可・拒否は、初期設定ではオフ。右側の「操作待ち」タブの下でオンにする。会話の名前として、最後の指示の先頭40文字を Agent Village のフォルダ（`.agent-village/live/`）に保存する。許可するコマンドの中身はファイルに保存しない（`docs/design/19-multi-project-and-approval.md`）。
+
 設定後、Claude Code のセッションでサブエージェントを実行すると、開始時に「作業中」、終了時に完了演出→5秒後に自動的に「休憩所」へ戻る。**`order_app` で実際に `code-reviewer` を呼び出し、この一連の流れが本番同様に動くことを実機確認済み（2026-07-14）。**
 
 ### できること / できないこと
