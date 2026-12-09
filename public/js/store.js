@@ -7,7 +7,7 @@ import { roomsUrl } from "./layout.js";
 // never real delegation targets (see each one's .claude/agents/*.md
 // description). Every currently-real agent def declares at least one tool.
 export function isDummyAgent(agent) {
-  return Array.isArray(agent.tools) && agent.tools.length === 0;
+  return agent.kind !== "session" && Array.isArray(agent.tools) && agent.tools.length === 0;
 }
 
 // docs/design/13-room-groups-and-stale.md §2.1 — "working"/"assigned" with no
@@ -17,7 +17,8 @@ const STALE_CHECK_MS = 10000;
 
 // Stale by the threshold alone, ignoring "まだ作業中" snoozes.
 export function isOverdue(agent, now = Date.now()) {
-  if (!agent || isDummyAgent(agent) || agent.pendingPermission) return false;
+  // A conversation is written to only per instruction, not while it works (§6.3).
+  if (!agent || isDummyAgent(agent) || agent.pendingPermission || agent.kind === "session") return false;
   if (agent.status !== "working" && agent.status !== "assigned") return false;
   const t = Date.parse(agent.updatedAt);
   return Number.isFinite(t) && now - t >= store.staleAfterMs;
@@ -56,6 +57,7 @@ export function sinceLabel(iso, now = Date.now()) {
 class Store {
   constructor() {
     this.agents = new Map(); // agentId -> AgentCharacter
+    this.sessionTitles = {}; // sessionId -> title (setSessionTitles)
     this.rooms = null; // rooms.json + tileUrl, see /api/rooms
     this.decor = null; // uploaded decor parts + image spec, see /api/decor
     this.selectedAgentId = null;
@@ -140,8 +142,15 @@ class Store {
     return () => this.listeners.delete(fn);
   }
 
+  // One listener failing must not stop the others (the header summary, the lists...).
   emit(type, data) {
-    for (const fn of this.listeners) fn(type, data);
+    for (const fn of this.listeners) {
+      try {
+        fn(type, data);
+      } catch (err) {
+        console.error(`[store] a listener failed on ${type}:`, err);
+      }
+    }
   }
 
   async init() {
@@ -150,7 +159,7 @@ class Store {
     this.rooms = await roomsRes.json();
 
     this.agents.clear();
-    for (const agent of body.agents) this.agents.set(agent.agentId, agent);
+    for (const agent of body.agents) this.agents.set(agent.agentId, this.withTitle(agent));
     this.serverTime = body.serverTime;
     this.emit("snapshot", { agents: this.getAgents() });
     this.emit("rooms", { rooms: this.rooms });
@@ -207,8 +216,9 @@ class Store {
       }
 
       if (msg.payload) {
-        this.agents.set(msg.agentId, msg.payload);
-        this.emit("agent-change", { agentId: msg.agentId, prev, next: msg.payload, kind: msg.kind });
+        const next = this.withTitle(msg.payload);
+        this.agents.set(msg.agentId, next);
+        this.emit("agent-change", { agentId: msg.agentId, prev, next, kind: msg.kind });
       }
     });
 
@@ -260,6 +270,8 @@ class Store {
 
     // docs/design/11-project-switcher.md §4: the server now watches another
     // folder, so nothing on screen is valid any more.
+    // Sent by servers before design 19 (one project for every page). Kept so a
+    // page served by an older server still follows a switch.
     es.addEventListener("project-changed", () => {
       window.location.reload();
     });
@@ -308,6 +320,24 @@ class Store {
 
   getAgents() {
     return Array.from(this.agents.values());
+  }
+
+  // Conversation characters (design 19 §6.3) arrive as 会話 A, B...; their
+  // titles are known only to token-checked pages (attention.js). They are put
+  // in here, before anyone hears of the agent, so every view sees one name.
+  withTitle(agent) {
+    const name = agent && agent.kind === "session" && this.sessionTitles[agent.sessionId];
+    return name && name !== agent.displayName ? { ...agent, displayName: name } : agent;
+  }
+
+  setSessionTitles(titles) {
+    this.sessionTitles = titles || {};
+    for (const prev of this.getAgents()) {
+      const next = this.withTitle(prev);
+      if (next === prev) continue;
+      this.agents.set(prev.agentId, next);
+      this.emit("agent-change", { agentId: prev.agentId, prev, next, kind: "state" });
+    }
   }
 
   getAgent(agentId) {

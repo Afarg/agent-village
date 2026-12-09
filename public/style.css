@@ -3363,3 +3363,94 @@ button.tl-name:hover {
 .attention-toast[hidden] {
   display: none;
 }
+
+/* ---- project tabs (docs/design/19-multi-project-and-approval.md §6.2) ---- */
+#project-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px 12px 0;
+  background: var(--wood-900);
+  border-bottom: 1px solid var(--wood-500);
+}
+
+#project-tabs[hidden] {
+  display: none;
+}
+
+#project-tabs-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.pt-tab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 260px;
+  padding: 5px 12px;
+  border: 1px solid var(--wood-500);
+  border-bottom: 0;
+  border-radius: 7px 7px 0 0;
+  background: var(--wood-800);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+a.pt-tab:hover {
+  color: var(--wood-100);
+  background: var(--surface-hover);
+}
+
+.pt-tab.current {
+  background: var(--wood-700, var(--wood-800));
+  border-color: var(--accent);
+  color: var(--wood-100);
+  font-weight: 700;
+}
+
+.pt-tab.missing {
+  opacity: 0.5;
+}
+
+.pt-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pt-count {
+  color: #8fbb78;
+  font-variant-numeric: tabular-nums;
+}
+
+.pt-wait {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--wood-900);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pt-more {
+  flex: 0 0 auto;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--wood-800);
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pt-more[hidden] {
+  display: none;
+}

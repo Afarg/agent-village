@@ -1,0 +1,375 @@
+// Everything the dashboard holds for one project: paths, agent definitions and
+// states, rooms, report history, file watchers and the pages watching it
+// (docs/design/19-multi-project-and-approval.md §6.1). Until design 19 this
+// lived in index.js as module variables, so only one project could be open.
+//
+// A context is created when a page opens the project and stopped (watchers
+// closed, memory dropped) a while after its last page has gone; the project
+// the server was started for is never stopped.
+const path = require("path");
+const fs = require("fs");
+const crypto = require("crypto");
+const express = require("express");
+const chokidar = require("chokidar");
+const { readAllAgentDefs, readAgentDef } = require("./agentDefs");
+const { readAllStates } = require("./agentState");
+const { buildAgentCharacter } = require("./normalize");
+const { CHARACTER_SPRITE, ROOM_TILE, CHARACTER_ANIMATION, assetInfo, animationInfo } = require("./customAssets");
+const roomsStoreLib = require("./roomsStore");
+const reportLogLib = require("./reportLog");
+const decorStore = require("./decorStore");
+const live = require("./liveStore");
+const projectRegistry = require("./projectRegistry");
+const palette = require("../config/palette.json");
+
+const ROOMS_TEMPLATE_FILE = path.join(__dirname, "..", "config", "rooms.default.json");
+const DEBOUNCE_MS = 150;
+const watchOpts = { ignoreInitial: true, awaitWriteFinish: { stabilityThreshold: 150, pollInterval: 50 } };
+
+// The image covers the room below its name-plate band.
+const ROOM_TILE_RECOMMENDED = { square: { w: 240, h: 208 }, wide: { w: 404, h: 208 } };
+
+// Main conversations shown as characters (§6.3): the ones seen in the last 12 hours.
+const SESSION_SHOW_MS = 12 * 3600 * 1000;
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const SESSION_PALETTE = palette.yellow || palette._default;
+
+// A project's id in URLs: never the path itself, and the same on every start.
+function projectId(root) {
+  const key = path.resolve(root);
+  return crypto
+    .createHash("sha256")
+    .update(process.platform === "win32" ? key.toLowerCase() : key)
+    .digest("hex")
+    .slice(0, 12);
+}
+
+// assetBase: where /assets/custom of this project is served ("/assets/custom"
+// for the project the server was started for, "/assets/p/<pid>" for others).
+function createProjectContext(root, { assetBase }) {
+  const ctx = {
+    root: path.resolve(root),
+    pid: projectId(root),
+    assetBase,
+    defs: {}, // agentId -> def
+    states: {}, // agentId -> raw state json
+    clients: new Set(),
+    rooms: roomsStoreLib.create(),
+    reports: reportLogLib.create(),
+    roomsFileWasCreated: false,
+    customAssetStatic: null,
+    lastUsed: Date.now(),
+    running: false,
+  };
+  const p = {
+    defDir: path.join(ctx.root, ".claude", "agents"),
+    stateDir: path.join(ctx.root, "agents", "state"),
+    logsDir: path.join(ctx.root, "agents", "logs"),
+    charDir: path.join(ctx.root, "assets", "custom", "characters"),
+    roomAssetDir: path.join(ctx.root, "assets", "custom", "rooms"),
+    decorDir: path.join(ctx.root, "assets", "custom", "decor"),
+    roomsFile: path.join(ctx.root, "agents", "config", "rooms.json"),
+  };
+  ctx.paths = p;
+
+  // ---- assets ----------------------------------------------------------
+  ctx.characterSprite = (agentId) => assetInfo(p.charDir, agentId, `${assetBase}/characters`);
+  ctx.characterAnimation = (agentId) => animationInfo(p.charDir, agentId, `${assetBase}/characters`);
+  // Whole-room images are per layout (docs/design/14-desktop-layout.md §4).
+  ctx.roomTileDir = (layout) => (layout === "wide" ? path.join(p.roomAssetDir, "wide") : p.roomAssetDir);
+  ctx.roomTile = (roomId, layout = "square") => assetInfo(ctx.roomTileDir(layout), roomId, layout === "wide" ? `${assetBase}/rooms/wide` : `${assetBase}/rooms`);
+
+  ctx.buildCharacter = (def, computedRooms) => {
+    const character = buildAgentCharacter(def, ctx.states[def.agentId], computedRooms);
+    const sprite = ctx.characterSprite(def.agentId);
+    const anim = ctx.characterAnimation(def.agentId);
+    // docs/design/07 §2: animation takes priority on the client; spriteUrl stays for older clients.
+    return { ...character, spriteUrl: sprite ? sprite.url : null, animation: anim ? { views: anim.views } : null };
+  };
+
+  // ---- main conversations (design 19 §6.3) ---------------------------------
+  // One character per conversation of this project. The name sent here is
+  // neutral (会話 A): the event stream is not token-checked, and the title of a
+  // conversation is the start of an instruction. Token-checked pages replace it
+  // with the title from /api/attention.
+  const sessionLetters = new Map(); // sessionId -> order of first sight
+  let sessionSent = new Map(); // agentId -> JSON last sent
+
+  function sessionCharacters() {
+    const computed = ctx.rooms.getComputed();
+    const now = Date.now();
+    const sessions = live
+      .list("sessions")
+      .filter((s) => live.validId(s.sessionId) && typeof s.project === "string" && projectRegistry.samePath(path.resolve(s.project), ctx.root))
+      .filter((s) => ["working", "waiting_input"].includes(s.status) && now - Date.parse(s.updatedAt) < SESSION_SHOW_MS)
+      .sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)));
+    const waits = live.list("waits").filter((w) => !w.agentId);
+    return sessions.map((s) => {
+      if (!sessionLetters.has(s.sessionId)) sessionLetters.set(s.sessionId, sessionLetters.size);
+      const n = sessionLetters.get(s.sessionId);
+      const wait = waits.filter((w) => w.sessionId === s.sessionId).sort((a, b) => String(a.requestedAt).localeCompare(String(b.requestedAt)))[0];
+      return {
+        agentId: `session-${s.sessionId.replace(/[^A-Za-z0-9-]/g, "").slice(0, 12)}`,
+        kind: "session",
+        sessionId: s.sessionId,
+        displayName: `会話 ${n < LETTERS.length ? LETTERS[n] : n + 1}`,
+        description: "メインの会話（Claude Code）。名前と見た目は、会話の記録から決まります",
+        model: null,
+        modelStars: 0,
+        color: null,
+        tools: [],
+        sourceFile: null,
+        roomId: "generic",
+        roomLabel: computed.genericDesk.label,
+        deskSpot: computed.genericDesk.deskSpot,
+        paletteMain: SESSION_PALETTE.main,
+        paletteShade: SESSION_PALETTE.shade,
+        status: s.status === "working" ? "working" : "idle",
+        task: null,
+        log: [],
+        result: null,
+        updatedAt: s.updatedAt,
+        pendingPermission: wait ? { tool: wait.tool, requestedAt: wait.requestedAt } : null,
+        spriteUrl: null,
+        animation: null,
+      };
+    });
+  }
+
+  // Called when the conversation records change: send only what changed.
+  ctx.refreshSessions = () => {
+    if (!ctx.running) return;
+    const next = new Map(sessionCharacters().map((c) => [c.agentId, c]));
+    for (const [id, c] of next) {
+      const json = JSON.stringify(c);
+      if (sessionSent.get(id) !== json) ctx.sendEvent("agent-change", { kind: "state", agentId: id, change: "updated", payload: c });
+    }
+    for (const id of sessionSent.keys()) {
+      if (!next.has(id)) ctx.sendEvent("agent-change", { kind: "definition", agentId: id, change: "removed", payload: null });
+    }
+    sessionSent = new Map([...next].map(([id, c]) => [id, JSON.stringify(c)]));
+  };
+
+  ctx.snapshotAgents = () => {
+    const computed = ctx.rooms.getComputed();
+    const sessions = sessionCharacters();
+    sessionSent = new Map(sessions.map((c) => [c.agentId, JSON.stringify(c)]));
+    return [...Object.values(ctx.defs).map((def) => ctx.buildCharacter(def, computed)), ...sessions];
+  };
+
+  ctx.roomsWithAssets = (layout = "square") => {
+    const computed = ctx.rooms.getComputed(layout);
+    const withTile = (room) => {
+      const tileUrls = { square: (ctx.roomTile(room.id, "square") || {}).url || null, wide: (ctx.roomTile(room.id, "wide") || {}).url || null };
+      return { ...room, tileUrl: tileUrls[computed.layout], tileUrls };
+    };
+    return {
+      layout: computed.layout,
+      canvas: computed.canvas,
+      metrics: computed.metrics,
+      breakRoom: withTile(computed.breakRoom),
+      rooms: computed.rooms.map(withTile),
+      genericDesk: computed.genericDesk,
+      constraints: {
+        characterSprite: CHARACTER_SPRITE,
+        roomTile: { ...ROOM_TILE, recommended: ROOM_TILE_RECOMMENDED[computed.layout], recommendedByLayout: ROOM_TILE_RECOMMENDED },
+        characterAnimation: CHARACTER_ANIMATION,
+      },
+    };
+  };
+
+  // Uploaded decor parts + the image spec per category (docs/design/09 §5-§6).
+  ctx.decorLibrary = () => ({
+    spec: decorStore.DECOR_SPEC,
+    maxBytes: decorStore.DECOR_MAX_BYTES,
+    minSize: decorStore.DECOR_MIN_SIZE,
+    slots: decorStore.DECOR_SLOTS,
+    custom: decorStore.listCustomParts(p.decorDir, `${assetBase}/decor`),
+  });
+
+  // ---- events to this project's pages ------------------------------------
+  ctx.sendEvent = (eventName, data) => {
+    const message = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const res of ctx.clients) res.write(message);
+  };
+  ctx.broadcast = (kind, agentId, change) => {
+    const character = ctx.defs[agentId] ? ctx.buildCharacter(ctx.defs[agentId], ctx.rooms.getComputed()) : null;
+    ctx.sendEvent("agent-change", { kind, agentId, change, payload: character });
+  };
+  ctx.broadcastServerStatus = (status) => ctx.sendEvent("server-status", { status, serverTime: new Date().toISOString() });
+  ctx.broadcastAssetChange = (assetKind, id) => ctx.sendEvent("asset-change", { assetKind, id });
+  // Rename/add/delete change the grid: every page refetches and reloads.
+  ctx.broadcastRoomsChanged = () => ctx.sendEvent("rooms-changed", { serverTime: new Date().toISOString() });
+  // Decor edits don't move anything: applied in place by the page.
+  ctx.broadcastRoomDecorChanged = (roomIds) => {
+    const rooms = roomIds.map((id) => ({ id, decor: (ctx.rooms.findRoom(id) || {}).decor || null }));
+    if (rooms.length) ctx.sendEvent("room-decor-changed", { rooms });
+  };
+  ctx.broadcastDecorLibraryChanged = () => ctx.sendEvent("decor-library-changed", { serverTime: new Date().toISOString() });
+
+  // ---- file changes ------------------------------------------------------
+  const pendingTimers = new Map();
+  let watchers = [];
+  // Bumped on stop(): a watcher being closed can still deliver one last event.
+  let generation = 0;
+
+  function scheduleReload(kind, filePath, gen) {
+    if (gen !== generation) return;
+    const key = `${kind}:${filePath}`;
+    if (pendingTimers.has(key)) clearTimeout(pendingTimers.get(key));
+    pendingTimers.set(
+      key,
+      setTimeout(() => {
+        pendingTimers.delete(key);
+        if (gen === generation) reloadOne(kind, filePath);
+      }, DEBOUNCE_MS)
+    );
+  }
+
+  function reloadOne(kind, filePath) {
+    if (kind === "definition") {
+      if (!fs.existsSync(filePath)) {
+        const removedId = Object.keys(ctx.defs).find((id) => ctx.defs[id].sourceFile === path.basename(filePath));
+        if (removedId) {
+          delete ctx.defs[removedId];
+          ctx.broadcast("definition", removedId, "removed");
+        }
+        return;
+      }
+      try {
+        const def = readAgentDef(filePath);
+        if (def) {
+          const isNew = !ctx.defs[def.agentId];
+          ctx.defs[def.agentId] = def;
+          ctx.broadcast("definition", def.agentId, isNew ? "added" : "updated");
+        }
+      } catch (err) {
+        console.warn(`[watch] failed to parse definition ${filePath}: ${err.message}`);
+      }
+    } else if (kind === "state") {
+      const agentId = path.basename(filePath, ".json");
+      if (!fs.existsSync(filePath)) {
+        delete ctx.states[agentId];
+        ctx.broadcast("state", agentId, "removed");
+        return;
+      }
+      try {
+        ctx.states[agentId] = JSON.parse(fs.readFileSync(filePath, "utf8"));
+        ctx.broadcast("state", agentId, "updated");
+      } catch (err) {
+        console.warn(`[watch] failed to parse state ${filePath}, keeping previous value: ${err.message}`);
+      }
+    } else if (kind === "character-asset") {
+      // Animation bundles live one level down (docs/design/07 §3.1): the agentId
+      // is then the folder's name, not the file's ("front" from "front.png").
+      const isNested = path.dirname(filePath) !== p.charDir;
+      const agentId = isNested ? path.basename(path.dirname(filePath)) : path.basename(filePath, ".png");
+      ctx.broadcastAssetChange("character", agentId);
+    } else if (kind === "room-asset") {
+      ctx.broadcastAssetChange("room", path.basename(filePath, ".png"));
+    } else if (kind === "decor-asset") {
+      ctx.broadcastDecorLibraryChanged();
+    } else if (kind === "rooms-file") {
+      const result = ctx.rooms.reloadIfChanged();
+      if (result === "invalid") console.warn(`[watch] failed to parse ${filePath}, keeping previous rooms config`);
+      if (result === "reloaded") ctx.broadcastRoomsChanged();
+    } else if (kind === "report-log") {
+      // Append-only history: only the newly appended lines are read.
+      for (const entry of ctx.reports.ingestFile(filePath)) ctx.sendEvent("report-added", { agentId: entry.agentId, entry });
+    }
+  }
+
+  // Reads everything into memory. Throws if e.g. rooms.json is unparseable;
+  // the context is then not started and nothing else is affected.
+  function load() {
+    for (const dir of [p.defDir, p.stateDir, p.logsDir, p.charDir, p.roomAssetDir, p.decorDir]) fs.mkdirSync(dir, { recursive: true });
+    // A project without rooms.json gets the bundled default (docs/design/04 §4).
+    // Never overwrite an existing one: room edits made from the dashboard live there.
+    fs.mkdirSync(path.dirname(p.roomsFile), { recursive: true });
+    ctx.roomsFileWasCreated = !fs.existsSync(p.roomsFile);
+    if (ctx.roomsFileWasCreated) fs.copyFileSync(ROOMS_TEMPLATE_FILE, p.roomsFile);
+    ctx.rooms.init(p.roomsFile);
+    ctx.reports.loadAll(p.logsDir);
+    ctx.defs = readAllAgentDefs(p.defDir);
+    ctx.states = readAllStates(p.stateDir);
+    ctx.customAssetStatic = express.static(path.join(ctx.root, "assets", "custom"));
+  }
+
+  // Resolves once every watcher has finished its initial scan.
+  function startWatchers() {
+    const gen = generation;
+    const on = (kind, fixedPath) => (f) => scheduleReload(kind, fixedPath || f, gen);
+    const watch = (target, kind, events, fixed) => {
+      const w = chokidar.watch(target, watchOpts);
+      for (const ev of events) w.on(ev, on(kind, fixed));
+      return w;
+    };
+    const all = ["add", "change", "unlink"];
+    watchers = [
+      watch(p.defDir, "definition", all),
+      watch(p.stateDir, "state", all),
+      // Assets dropped in by hand are picked up too, not only uploads.
+      watch(p.charDir, "character-asset", all),
+      watch(p.roomAssetDir, "room-asset", all),
+      // All decor changes collapse into one debounced "library changed" (same key).
+      watch(p.decorDir, "decor-asset", all, p.decorDir),
+      watch(p.roomsFile, "rooms-file", ["change"], p.roomsFile),
+      // agents/logs/*.ndjson (docs/design/08): "add" for an agent's first report.
+      watch(p.logsDir, "report-log", ["add", "change"]),
+    ];
+    return Promise.all(watchers.map((w) => new Promise((resolve) => w.once("ready", resolve))));
+  }
+
+  // Picks up writes that landed between load() and the watchers becoming ready.
+  function rereadAfterReady() {
+    ctx.defs = readAllAgentDefs(p.defDir);
+    ctx.states = readAllStates(p.stateDir);
+  }
+
+  let starting = null;
+  ctx.start = () => {
+    if (ctx.running) return Promise.resolve(ctx);
+    if (starting) return starting;
+    load();
+    starting = startWatchers().then(() => {
+      rereadAfterReady();
+      ctx.running = true;
+      starting = null;
+      return ctx;
+    });
+    return starting;
+  };
+
+  ctx.stop = async () => {
+    generation++;
+    ctx.running = false;
+    for (const timer of pendingTimers.values()) clearTimeout(timer);
+    pendingTimers.clear();
+    const closing = watchers;
+    watchers = [];
+    await Promise.all(closing.map((w) => w.close()));
+  };
+
+  ctx.summary = () => ({ agents: Object.keys(ctx.defs).length });
+  return ctx;
+}
+
+// Counts for a project tab without opening the project: read-only, and no
+// folder is created (§6.1 "軽い監視").
+function peekProject(root) {
+  const defs = readAllAgentDefs(path.join(root, ".claude", "agents"));
+  const states = readAllStates(path.join(root, "agents", "state"));
+  return countWorking(defs, states);
+}
+
+// Same rule as the header summary (alerts.js): agents shown with tools: [] are
+// showcase characters and never count as working.
+function countWorking(defs, states) {
+  const working = Object.values(defs).filter((d) => {
+    const s = states[d.agentId];
+    return d.tools && d.tools.length && s && ["working", "assigned"].includes(s.status);
+  }).length;
+  return { agents: Object.keys(defs).length, working };
+}
+
+module.exports = { createProjectContext, projectId, peekProject, countWorking };

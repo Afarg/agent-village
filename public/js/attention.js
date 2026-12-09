@@ -7,6 +7,7 @@
 import { showTab, setTabLabelHTML, isTabVisible } from "./dock.js";
 import { store } from "./store.js";
 import { notify, setAttentionCount } from "./alerts.js";
+import { pageUrlFor } from "./api.js";
 
 const LOCK_MS = 700;
 const DONE_MS = 3000;
@@ -110,9 +111,9 @@ async function openProject(project, btn) {
   btn.disabled = true;
   try {
     if (!project.registered) await api("POST", "/api/projects", { path: project.path });
-    await api("POST", "/api/projects/switch", { path: project.path });
-    // project-changed reloads every page; this is for a page whose stream is down.
-    setTimeout(() => window.location.reload(), 1500);
+    // Opens that project in this browser tab (design 19 §6.2).
+    const r = await api("POST", "/api/projects/switch", { path: project.path });
+    window.location.assign(r.url || pageUrlFor(project.pid, false));
   } catch (err) {
     btn.disabled = false;
     say(err.message, true);
@@ -354,6 +355,8 @@ async function load() {
   }
   if (seq !== loadSeq) return; // a newer answer is on its way
   data = next;
+  // The conversation characters' names (design 19 §6.3); this page passed the token check.
+  store.setSessionTitles(data.titles);
   const fresh = data.waits.filter((w) => !known.has(w.requestId));
   known = new Set(data.waits.map((w) => w.requestId));
   const first = !loaded;

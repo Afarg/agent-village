@@ -206,6 +206,8 @@ function createAttention({ settingsFile, onChange }) {
         .filter((s) => s.status === "waiting_input" && !busy.has(s.sessionId) && ageMs(s.updatedAt) < HIDE_AFTER_MS)
         .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
         .map((s) => ({ sessionId: s.sessionId, project: describeProject(s.project), sessionTitle: title(s.sessionId), since: s.updatedAt })),
+      // Names of the main conversations, for their characters (§6.3). Token-checked pages only.
+      titles: withContent ? Object.fromEntries(sessions.filter((s) => s.title).map((s) => [s.sessionId, s.title])) : {},
       settings: settings(),
       serverTime: new Date().toISOString(),
     };

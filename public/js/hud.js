@@ -692,6 +692,13 @@ function attachStaleHelpHandlers(agent) {
   if (investigateOpen) loadInvestigate(agent);
 }
 
+// A main conversation (design 19 §6.3) has no definition file: no rename, no
+// image, no report history. Say where its waits are answered instead.
+function sessionDetailHtml(agent) {
+  return `<p class="hint">メインの会話です。名前は最後の指示の先頭40文字で、変更や画像の差し替えはできません。報告の履歴にも入りません。</p>
+    ${agent.pendingPermission ? `<p class="hint">許可や質問への回答は、「操作待ち」タブか、会話を開いている端末で行います。</p>` : ""}`;
+}
+
 function renderAgentDetail() {
   const panel = document.getElementById("agent-detail-panel");
   const agent = store.selectedAgentId ? store.getAgent(store.selectedAgentId) : null;
@@ -722,7 +729,7 @@ function renderAgentDetail() {
     ${agent.task ? `<div class="meta">現在のタスク: ${escapeHtml(agent.task.title)}</div>` : ""}
     ${agent.pendingPermission ? `<div class="meta">🔒 権限待ち: ${escapeHtml(agent.pendingPermission.tool)}</div>` : ""}
 
-    <h4 class="ctx-title">報告（作業ごと）
+    ${agent.kind === "session" ? sessionDetailHtml(agent) : `<h4 class="ctx-title">報告（作業ごと）
       <button type="button" class="ctx-jump" data-jump="list" data-agent-id="${escapeHtml(agent.agentId)}" title="このエージェントの報告をレポート画面で見る">一覧 ↗</button>
       <button type="button" class="ctx-jump" data-jump="timeline" data-agent-id="${escapeHtml(agent.agentId)}" title="このエージェントの作業をタイムラインで見る">タイムライン ↗</button>
     </h4>
@@ -738,8 +745,12 @@ function renderAgentDetail() {
 
       <h4>アニメーション（まばたき・歩行）</h4>
       ${agentAnimationEditorHtml(agent)}
-    </details>
+    </details>`}
   `;
+  if (agent.kind === "session") {
+    panel.scrollTop = scrollTop;
+    return;
+  }
   panel.querySelector(".agent-edit").addEventListener("toggle", (e) => {
     agentEditOpen = e.target.open;
   });

@@ -30,6 +30,8 @@ const TEMPLATES = {
     // Where occupants beyond the desks stand (between / beside the desks).
     overflow: [[120, 106], [120, 190], [24, 212], [216, 212]],
     breakIdle: [[56, 110], [184, 110], [56, 202], [184, 202], [120, 110], [120, 202], [24, 160], [216, 160]],
+    // The free desk: agents without a room, and the main conversations (design 19 §6.3).
+    free: [[24, 160], [216, 160], [24, 218], [216, 218], [88, 218], [152, 218]],
   },
   wide: {
     roomW: 404,
@@ -41,6 +43,7 @@ const TEMPLATES = {
       [70, 110], [334, 110], [70, 202], [334, 202], [202, 110], [202, 202],
       [36, 160], [368, 160], [136, 110], [268, 110], [136, 202], [268, 202],
     ],
+    free: [[24, 160], [380, 160], [24, 218], [380, 218], [100, 218], [304, 218]],
   },
 };
 const LAYOUTS = Object.keys(TEMPLATES);
@@ -122,7 +125,8 @@ function computeLayout(rooms, breakRoom, genericDesk, layoutCfg, layout = "squar
     metrics: { roomW: t.roomW, roomH: ROOM_H, gap: GAP, headerH: HEADER_H, wallBottom: WALL_BOTTOM },
     breakRoom: { ...breakRoom, ...breakGeo },
     rooms: placedRooms,
-    genericDesk: { ...genericDesk, deskSpot: { x: breakRect.x + 24, y: breakRect.y + 160 } },
+    // deskSpot (the first one) is kept for normalize.js and older pages.
+    genericDesk: { ...genericDesk, deskSpot: { x: breakRect.x + 24, y: breakRect.y + 160 }, workSpots: offset(breakRect, xy(t.free)) },
   };
 }
 

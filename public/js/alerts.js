@@ -181,7 +181,9 @@ function lastLogText(agent) {
 // Only live transitions (agent-change carries the previous state); the
 // initial snapshot and SSE reconnect re-syncs never notify.
 function onAgentChange({ agentId, prev, next }) {
-  if (!prev || isDummyAgent(next)) return;
+  // Main conversations (design 19 §6.3) are notified by attention.js, which
+  // sees every wait of every project; notifying here too would double them.
+  if (!prev || isDummyAgent(next) || next.kind === "session") return;
   const name = next.displayName;
   const pp = next.pendingPermission;
 

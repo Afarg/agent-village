@@ -66,7 +66,8 @@ stateDiagram-v2
 - **一覧の部屋ごとグループ化と「応答なし？」表示**: 長く更新のない「作業中」のエージェントを検知する（しきい値は設定可。`docs/design/13-room-groups-and-stale.md`）。
 - **未読の報告管理と機械用ログ**: 報告を作業（コンテキスト）ごとにまとめ、既読管理・永続履歴を持つ（`docs/design/08`・`12`）。レポート画面のタイムラインで、誰がいつ作業していたかを横棒で見られる（`docs/design/18`）。
 - **「構成」画面**: プロジェクトのエージェント・スキル・コマンド・MCP・プラグイン・フック・権限・CLAUDE.md を読み取り専用で一覧表示（秘密情報は伏せる）。用語にマウスを乗せると説明が出る（`docs/design/10`・`15`）。
-- **プロジェクト切替**: 登録した複数プロジェクトを、起動したまま切り替えられる。待ち受けは `127.0.0.1` に限定（`docs/design/11-project-switcher.md`）。
+- **プロジェクト切替と同時表示**: 登録した複数プロジェクトを、起動したまま切り替えられる。ヘッダーの下のタブに各プロジェクトの作業中・操作待ちの数が出て、ブラウザのタブごとに別のプロジェクトを開ける。待ち受けは `127.0.0.1` に限定（`docs/design/11-project-switcher.md`・`19`）。
+- **メインの会話もキャラクターに**: Claude Code の会話そのものも、★付きのキャラクターとしてフリーデスク（作業中）か休憩所（指示待ち）に出る（`docs/design/19` §6.3）。
 - **「導入のやり方」モーダル**: ヘッダーのボタンから、フックの自動設定とキャラクター導入の手順を案内する（`docs/design/15-setup-guide-and-glossary.md`）。
 - **カスタムキャラクター画像の取り込み**: [img_to_pixcel_app](https://github.com/Afarg/img_to_pixcel_app)（写真→ピクセルキャラ変換）と [ani_convert_app](https://github.com/Afarg/ani_convert_app)（まばたき・歩行差分生成）と組み合わせることで、任意の画像から作ったキャラクターをエージェントの見た目として差し替えられる。
 
@@ -151,7 +152,8 @@ npm run demo
 | `GET /POST /api/setup/hooks` | フックの導入状況の確認・自動設定 |
 | `GET /api/attention`、`POST /api/attention/:requestId/answer`、`POST /api/attention/dismiss`、`PUT /api/approvals/settings` | 操作待ちの一覧、許可・拒否、一覧から消す、承認の設定 |
 | `GET /PUT /api/village-settings` | 村の設定（応答なし？のしきい値、ログの保存場所など） |
-| `GET /POST /DELETE /api/projects`、`POST /api/projects/switch` | 監視対象プロジェクトの登録・削除・切替 |
+| `GET /POST /DELETE /api/projects`、`POST /api/projects/switch`、`GET /api/projects/tabs` | 監視対象プロジェクトの登録・削除・切替（移動先の URL を返す）、タブの件数 |
+| `/api/p/<pid>/…`、`/assets/p/<pid>/…` | 上の API と差し替え画像を、起動時以外の登録済みプロジェクトに対して使う（`pid` はパスから求めた12文字。`/api/…` は起動時のプロジェクト） |
 | `GET /api/decor`、`POST /DELETE /api/decor/:category`、`PUT /DELETE /api/rooms/:roomId/decor` | 部屋の部品ライブラリと、部屋ごとの部品の組み合わせ |
 | `POST /api/agents/:agentId/reset-idle`、`GET /api/agents/:agentId/investigate` | 「応答なし？」のリセット・調査 |
 | `PATCH /api/agents/:agentId/name` | エージェントの表示名を変更 |

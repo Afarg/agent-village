@@ -1,7 +1,7 @@
 // Header project switcher (docs/design/11-project-switcher.md §6).
 // Shows which folder the server is watching, and switches between registered
-// ones. The switch itself happens on the server; every open tab then reloads
-// on the project-changed SSE event (store.js), this one included.
+// ones. Since design 19 §6.2 a switch opens the other project in this browser
+// tab only (/?project=<pid>); other tabs and the server stay as they are.
 import { store } from "./store.js";
 import { setBaseTitle } from "./alerts.js";
 
@@ -188,10 +188,8 @@ async function switchTo(path) {
   for (const btn of menuEl().querySelectorAll("button")) btn.disabled = true;
   showMessage("切り替えています…", false);
   try {
-    await api("POST", "/api/projects/switch", { path });
-    // The project-changed SSE event reloads every tab; this is only the
-    // fallback for a tab whose event stream happens to be reconnecting.
-    setTimeout(() => window.location.reload(), 1500);
+    const r = await api("POST", "/api/projects/switch", { path });
+    window.location.assign(r.url);
   } catch (err) {
     busy = false;
     renderMenu();

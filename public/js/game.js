@@ -82,6 +82,9 @@ const DUMMY_ALPHA = 0.45;
 // 応答なし？ (docs/design/13-room-groups-and-stale.md §2.2): faded + "Zzz".
 const STALE_ALPHA = 0.6;
 
+// A main conversation (design 19 §6.3) wears the leader's mark.
+const nameLabel = (agent) => (agent.kind === "session" ? `★ ${agent.displayName}` : agent.displayName);
+
 function baseAlpha(agent) {
   if (isDummyAgent(agent)) return DUMMY_ALPHA;
   return isStale(agent) ? STALE_ALPHA : 1;
@@ -372,7 +375,8 @@ class VillageScene extends Phaser.Scene {
     const room = this.roomsConfig.rooms.find((r) => r.id === roomId);
     // agent.deskSpot comes from the server's square layout; the generic desk
     // of the layout actually drawn is the one to use.
-    const spots = room ? room.workSpots : [this.roomsConfig.genericDesk.deskSpot];
+    const free = this.roomsConfig.genericDesk;
+    const spots = room ? room.workSpots : free.workSpots || [free.deskSpot];
 
     if (!this.deskSlotIndex.has(roomId)) this.deskSlotIndex.set(roomId, new Map());
     const slots = this.deskSlotIndex.get(roomId);
@@ -410,7 +414,7 @@ class VillageScene extends Phaser.Scene {
 
     const nameBaseY = -(size / 2 + 3);
     const nameText = this.add
-      .text(0, nameBaseY, agent.displayName, {
+      .text(0, nameBaseY, nameLabel(agent), {
         fontFamily: FONT_STACK,
         fontSize: "10px",
         color: "#f5e9d3",
@@ -1128,7 +1132,7 @@ class VillageScene extends Phaser.Scene {
       }
     }
 
-    entry.nameText.setText(nextAgent.displayName);
+    entry.nameText.setText(nameLabel(nextAgent));
     entry.agent = nextAgent;
     this.refreshStale(entry);
   }

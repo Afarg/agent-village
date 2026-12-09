@@ -49,6 +49,12 @@
       <span id="conn-status" class="badge badge-offline">接続待ち…</span>
       <span id="server-time"></span>
     </header>
+    <!-- docs/design/19-multi-project-and-approval.md §6.2 (public/js/projectTabs.js) -->
+    <nav id="project-tabs" aria-label="プロジェクト" hidden>
+      <button type="button" class="pt-more" id="project-tabs-more-left" hidden></button>
+      <div id="project-tabs-list" role="tablist"></div>
+      <button type="button" class="pt-more" id="project-tabs-more-right" hidden></button>
+    </nav>
 
     <main id="hud-main">
       <!-- Movable tabs: docs/design/17-dashboard-terminal.md §7.2 (public/js/dock.js) -->

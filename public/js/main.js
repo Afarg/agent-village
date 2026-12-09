@@ -1,3 +1,5 @@
+// First: points every /api request of this page at its project (design 19 §6.2).
+import "./api.js";
 import { store } from "./store.js";
 import { initGame } from "./game.js";
 import { initHud } from "./hud.js";
@@ -12,6 +14,7 @@ import { initSetup } from "./setup.js";
 import { initDock } from "./dock.js";
 import { initTerminal } from "./terminal.js";
 import { initAttention } from "./attention.js";
+import { initProjectTabs } from "./projectTabs.js";
 
 async function bootstrap() {
   initLayoutControls();
@@ -21,6 +24,7 @@ async function bootstrap() {
   initAlerts();
   initAttention();
   initProjects();
+  initProjectTabs();
   initConfig();
   await initUnread();
   await store.init();
