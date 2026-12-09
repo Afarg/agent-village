@@ -197,7 +197,9 @@ function createAttention({ settingsFile, onChange }) {
   // withContent: only for pages that passed the token check.
   function snapshot({ withContent, describeProject }) {
     const byId = new Map(sessions.map((s) => [s.sessionId, s]));
-    const title = (id) => (withContent && byId.get(id) && byId.get(id).title) || null;
+    // A name given on the dashboard (design 19 §7.2) wins over the instruction's start.
+    const nameOf = (s) => (s && s.look && typeof s.look.name === "string" && s.look.name) || (s && s.title) || null;
+    const title = (id) => (withContent && nameOf(byId.get(id))) || null;
     // The dashboard terminal the conversation runs in (null: a terminal outside).
     const terminalOf = (id) => (byId.get(id) && /^[0-9a-f]{16}$/.test(byId.get(id).terminalId || "") ? byId.get(id).terminalId : null);
     const listed = (w) => !open.has(w.requestId) && ageMs(w.requestedAt) >= CONNECT_GRACE_MS && ageMs(w.requestedAt) < HIDE_AFTER_MS;
@@ -231,7 +233,7 @@ function createAttention({ settingsFile, onChange }) {
         .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
         .map((s) => ({ sessionId: s.sessionId, project: describeProject(s.project), sessionTitle: title(s.sessionId), since: s.updatedAt, terminalId: withContent ? terminalOf(s.sessionId) : null })),
       // Names of the main conversations, for their characters (§6.3). Token-checked pages only.
-      titles: withContent ? Object.fromEntries(sessions.filter((s) => s.title).map((s) => [s.sessionId, s.title])) : {},
+      titles: withContent ? Object.fromEntries(sessions.filter((s) => nameOf(s)).map((s) => [s.sessionId, nameOf(s)])) : {},
       settings: settings(),
       serverTime: new Date().toISOString(),
     };

@@ -3533,3 +3533,70 @@ a.pt-tab:hover {
 .pt-more[hidden] {
   display: none;
 }
+
+/* clothing color and work room (design 19 §7.2) */
+.look-editor .at-label {
+  margin-top: 8px;
+}
+
+.look-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.look-chip {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.45);
+  background: var(--chip);
+  cursor: pointer;
+  padding: 0;
+}
+
+.look-chip.on {
+  outline: 2px solid #fff3d6;
+  outline-offset: 2px;
+}
+
+.look-chip:focus-visible {
+  outline: 2px solid var(--accent, #e8a93a);
+  outline-offset: 2px;
+}
+
+.look-reset {
+  min-height: 26px;
+  font-size: 12px;
+}
+
+.look-room,
+.look-name {
+  width: 100%;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--inset);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.look-editor .row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.look-editor .row .look-name {
+  flex: 1;
+  margin-top: 0;
+}
+
+.look-msg:empty {
+  display: none;
+}

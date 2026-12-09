@@ -68,6 +68,7 @@ stateDiagram-v2
 - **「構成」画面**: プロジェクトのエージェント・スキル・コマンド・MCP・プラグイン・フック・権限・CLAUDE.md を読み取り専用で一覧表示（秘密情報は伏せる）。用語にマウスを乗せると説明が出る（`docs/design/10`・`15`）。
 - **プロジェクト切替と同時表示**: 登録した複数プロジェクトを、起動したまま切り替えられる。ヘッダーの下のタブに各プロジェクトの作業中・操作待ちの数が出て、ブラウザのタブごとに別のプロジェクトを開ける。待ち受けは `127.0.0.1` に限定（`docs/design/11-project-switcher.md`・`19`）。
 - **メインの会話もキャラクターに**: Claude Code の会話そのものも、★付きのキャラクターとしてフリーデスク（作業中）か休憩所（指示待ち）に出る（`docs/design/19` §6.3）。
+- **見た目の調整**: エージェントと会話の服の色・働く部屋、会話の名前を詳細欄から変えられる（定義ファイルは書き換えない）。ターミナルの文字の大きさと配色（黒・紺・白）も選べる（`docs/design/19` §7.2）。
 - **「導入のやり方」モーダル**: ヘッダーのボタンから、フックの自動設定とキャラクター導入の手順を案内する（`docs/design/15-setup-guide-and-glossary.md`）。
 - **カスタムキャラクター画像の取り込み**: [img_to_pixcel_app](https://github.com/Afarg/img_to_pixcel_app)（写真→ピクセルキャラ変換）と [ani_convert_app](https://github.com/Afarg/ani_convert_app)（まばたき・歩行差分生成）と組み合わせることで、任意の画像から作ったキャラクターをエージェントの見た目として差し替えられる。
 
@@ -157,6 +158,7 @@ npm run demo
 | `GET /api/decor`、`POST /DELETE /api/decor/:category`、`PUT /DELETE /api/rooms/:roomId/decor` | 部屋の部品ライブラリと、部屋ごとの部品の組み合わせ |
 | `POST /api/agents/:agentId/reset-idle`、`GET /api/agents/:agentId/investigate` | 「応答なし？」のリセット・調査 |
 | `PATCH /api/agents/:agentId/name` | エージェントの表示名を変更 |
+| `GET /api/looks`、`PUT /api/agents/:agentId/look`、`PUT /api/sessions/:sessionId/look` | 選べる服の色、エージェントの服の色・働く部屋、会話の名前・服の色・作業する部屋 |
 | `POST /api/agents/:agentId/sprite` | キャラクター画像を差し替え |
 | `POST /api/agents/:agentId/animation` | まばたき・歩行のアニメーション画像一式を登録 |
 | `PATCH /POST /DELETE /api/rooms` | 部屋の追加・編集・削除 |

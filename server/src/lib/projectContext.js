@@ -69,6 +69,7 @@ function createProjectContext(root, { assetBase }) {
     roomAssetDir: path.join(ctx.root, "assets", "custom", "rooms"),
     decorDir: path.join(ctx.root, "assets", "custom", "decor"),
     roomsFile: path.join(ctx.root, "agents", "config", "rooms.json"),
+    appearanceFile: path.join(ctx.root, "agents", "config", "appearance.json"),
   };
   ctx.paths = p;
 
@@ -79,8 +80,55 @@ function createProjectContext(root, { assetBase }) {
   ctx.roomTileDir = (layout) => (layout === "wide" ? path.join(p.roomAssetDir, "wide") : p.roomAssetDir);
   ctx.roomTile = (roomId, layout = "square") => assetInfo(ctx.roomTileDir(layout), roomId, layout === "wide" ? `${assetBase}/rooms/wide` : `${assetBase}/rooms`);
 
+  // ---- look chosen on the dashboard (design 19 §7.2) -------------------------
+  // agents/config/appearance.json: { v: 1, agents: { <agentId>: { color, room } } }.
+  // Chosen on the screen > `room:`/`color:` in the definition > keywords. The
+  // definition files are never rewritten. Also meant to hold the avatar pool's
+  // assignments later (goal ③).
+  ctx.appearance = { v: 1, agents: {} };
+  function readAppearance() {
+    try {
+      const a = JSON.parse(fs.readFileSync(p.appearanceFile, "utf8"));
+      return { v: 1, agents: a && typeof a.agents === "object" && a.agents ? a.agents : {} };
+    } catch {
+      return { v: 1, agents: {} }; // missing or broken: nothing chosen
+    }
+  }
+  const roomExists = (computed, id) => !!id && (id === computed.breakRoom.id || computed.rooms.some((r) => r.id === id));
+  // A room that was deleted (or a color that is gone) falls back to the definition.
+  function withLook(def, look, computed) {
+    if (!look) return def;
+    return {
+      ...def,
+      ...(look.color && palette[look.color] ? { color: look.color } : {}),
+      ...(roomExists(computed, look.room) ? { room: look.room } : {}),
+    };
+  }
+  const lookOf = (look) => ({ color: (look && look.color) || null, room: (look && look.room) || null });
+
+  ctx.setAppearance = (agentId, patch) => {
+    const next = { ...(ctx.appearance.agents[agentId] || {}) };
+    for (const k of ["color", "room"]) if (k in patch) patch[k] ? (next[k] = patch[k]) : delete next[k];
+    const agents = { ...ctx.appearance.agents };
+    if (Object.keys(next).length) agents[agentId] = next;
+    else delete agents[agentId];
+    ctx.appearance = { v: 1, agents };
+    fs.mkdirSync(path.dirname(p.appearanceFile), { recursive: true });
+    const tmp = `${p.appearanceFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(ctx.appearance, null, 2) + "\n", "utf8");
+    live.retryBusy(() => fs.renameSync(tmp, p.appearanceFile));
+  };
+  // A renamed agent keeps its look.
+  ctx.renameAppearance = (from, to) => {
+    if (!ctx.appearance.agents[from] || from === to) return;
+    const look = ctx.appearance.agents[from];
+    ctx.setAppearance(from, { color: null, room: null });
+    ctx.setAppearance(to, look);
+  };
+
   ctx.buildCharacter = (def, computedRooms) => {
-    const character = buildAgentCharacter(def, ctx.states[def.agentId], computedRooms);
+    const look = ctx.appearance.agents[def.agentId];
+    const character = { ...buildAgentCharacter(withLook(def, look, computedRooms), ctx.states[def.agentId], computedRooms), look: lookOf(look), defRoom: def.room || null, defColor: def.color || null };
     const sprite = ctx.characterSprite(def.agentId);
     const anim = ctx.characterAnimation(def.agentId);
     // docs/design/07 §2: animation takes priority on the client; spriteUrl stays for older clients.
@@ -105,6 +153,10 @@ function createProjectContext(root, { assetBase }) {
       .sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)));
     const waits = live.list("waits").filter((w) => !w.agentId);
     return sessions.map((s) => {
+      const look = s.look && typeof s.look === "object" ? s.look : {};
+      const pal = (look.color && palette[look.color]) || SESSION_PALETTE;
+      // At work: the chosen room, else the free desk (§6.3).
+      const room = roomExists(computed, look.room) && look.room !== computed.breakRoom.id ? computed.rooms.find((r) => r.id === look.room) : null;
       if (!sessionLetters.has(s.sessionId)) sessionLetters.set(s.sessionId, sessionLetters.size);
       const n = sessionLetters.get(s.sessionId);
       const wait = waits.filter((w) => w.sessionId === s.sessionId).sort((a, b) => String(a.requestedAt).localeCompare(String(b.requestedAt)))[0];
@@ -113,17 +165,19 @@ function createProjectContext(root, { assetBase }) {
         kind: "session",
         sessionId: s.sessionId,
         displayName: `会話 ${n < LETTERS.length ? LETTERS[n] : n + 1}`,
-        description: "メインの会話（Claude Code）。名前と見た目は、会話の記録から決まります",
+        description: "Claude Code のメインの会話",
         model: null,
         modelStars: 0,
         color: null,
         tools: [],
         sourceFile: null,
-        roomId: "generic",
-        roomLabel: computed.genericDesk.label,
-        deskSpot: computed.genericDesk.deskSpot,
-        paletteMain: SESSION_PALETTE.main,
-        paletteShade: SESSION_PALETTE.shade,
+        roomId: room ? room.id : "generic",
+        roomLabel: room ? room.label : computed.genericDesk.label,
+        deskSpot: room ? room.deskSpot : computed.genericDesk.deskSpot,
+        paletteMain: pal.main,
+        paletteShade: pal.shade,
+        // The name is not here: it reaches token-checked pages only (attention titles).
+        look: { color: look.color || null, room: look.room || null, named: typeof look.name === "string" && !!look.name },
         status: s.status === "working" ? "working" : "idle",
         task: null,
         log: [],
@@ -273,6 +327,11 @@ function createProjectContext(root, { assetBase }) {
       const result = ctx.rooms.reloadIfChanged();
       if (result === "invalid") console.warn(`[watch] failed to parse ${filePath}, keeping previous rooms config`);
       if (result === "reloaded") ctx.broadcastRoomsChanged();
+    } else if (kind === "appearance-file") {
+      const next = readAppearance();
+      if (JSON.stringify(next) === JSON.stringify(ctx.appearance)) return; // our own write
+      ctx.appearance = next;
+      for (const id of Object.keys(ctx.defs)) ctx.broadcast("definition", id, "updated");
     } else if (kind === "report-log") {
       // Append-only history: only the newly appended lines are read.
       for (const entry of ctx.reports.ingestFile(filePath)) ctx.sendEvent("report-added", { agentId: entry.agentId, entry });
@@ -292,6 +351,7 @@ function createProjectContext(root, { assetBase }) {
     ctx.reports.loadAll(p.logsDir);
     ctx.defs = readAllAgentDefs(p.defDir);
     ctx.states = readAllStates(p.stateDir);
+    ctx.appearance = readAppearance();
     ctx.customAssetStatic = express.static(path.join(ctx.root, "assets", "custom"));
   }
 
@@ -314,6 +374,8 @@ function createProjectContext(root, { assetBase }) {
       // All decor changes collapse into one debounced "library changed" (same key).
       watch(p.decorDir, "decor-asset", all, p.decorDir),
       watch(p.roomsFile, "rooms-file", ["change"], p.roomsFile),
+      // Edited by hand too: every agent is sent again.
+      watch(p.appearanceFile, "appearance-file", ["add", "change", "unlink"], p.appearanceFile),
       // agents/logs/*.ndjson (docs/design/08): "add" for an agent's first report.
       watch(p.logsDir, "report-log", ["add", "change"]),
     ];
@@ -324,6 +386,7 @@ function createProjectContext(root, { assetBase }) {
   function rereadAfterReady() {
     ctx.defs = readAllAgentDefs(p.defDir);
     ctx.states = readAllStates(p.stateDir);
+    ctx.appearance = readAppearance();
   }
 
   let starting = null;

@@ -193,6 +193,74 @@ api.get("/snapshot", (req, res) => {
   res.json({ agents: req.ctx.snapshotAgents(), serverTime: new Date().toISOString() });
 });
 
+// ---- look chosen on the dashboard (design 19 §7.2) ------------------------------
+// Clothing colors the standard characters can wear (server/src/config/palette.json).
+const LOOK_COLORS = Object.entries(require("./config/palette.json"))
+  .filter(([key]) => key !== "_default")
+  .map(([key, p]) => ({ key, main: p.main }));
+const LOOK_NAME_MAX = 40;
+
+// Checks { color, room } for this project: a known color or null, a room of this office or null.
+function lookPatch(ctx, body, { allowBreak = true } = {}) {
+  const patch = {};
+  if ("color" in body) {
+    if (body.color !== null && !LOOK_COLORS.some((c) => c.key === body.color)) return { error: "その色は選べません" };
+    patch.color = body.color;
+  }
+  if ("room" in body) {
+    const computed = ctx.rooms.getComputed();
+    const ok = body.room === null || computed.rooms.some((r) => r.id === body.room) || (allowBreak && body.room === computed.breakRoom.id);
+    if (!ok) return { error: "その部屋はありません" };
+    patch.room = body.room;
+  }
+  return { patch };
+}
+
+api.get("/looks", (req, res) => res.json({ colors: LOOK_COLORS, nameMax: LOOK_NAME_MAX }));
+
+api.put("/agents/:agentId/look", (req, res) => {
+  if (!sameOriginJson(req)) return res.status(403).json({ error: "このダッシュボードの画面からのみ変更できます" });
+  const { agentId } = req.params;
+  if (!req.ctx.defs[agentId]) return res.status(404).json({ error: `未知のエージェントです: ${agentId}` });
+  const { patch, error } = lookPatch(req.ctx, req.body || {});
+  if (error) return res.status(400).json({ error });
+  try {
+    req.ctx.setAppearance(agentId, patch);
+  } catch (err) {
+    return res.status(500).json({ error: `保存できませんでした: ${err.message}` });
+  }
+  req.ctx.broadcast("definition", agentId, "updated");
+  res.json({ ok: true, character: req.ctx.buildCharacter(req.ctx.defs[agentId], req.ctx.rooms.getComputed()) });
+});
+
+// A main conversation's name, color and room (§6.3, §7.2). Stored in its record
+// under .agent-village/live/; the hook keeps it (and never overwrites the name).
+// Token-checked like the 操作待ち list: the name is shown in place of the title.
+api.put("/sessions/:sessionId/look", (req, res) => {
+  if (!approvalGate(req, res)) return;
+  const { sessionId } = req.params;
+  const s = live.validId(sessionId) ? live.readSession(sessionId) : null;
+  if (!s || typeof s.project !== "string" || !projectRegistry.samePath(path.resolve(s.project), req.ctx.root)) return res.status(404).json({ error: "その会話はこのプロジェクトにありません" });
+  const body = req.body || {};
+  const { patch, error } = lookPatch(req.ctx, body, { allowBreak: false });
+  if (error) return res.status(400).json({ error });
+  if ("name" in body) {
+    if (body.name !== null && typeof body.name !== "string") return res.status(400).json({ error: "名前は文字列で指定してください" });
+    const name = (body.name || "").replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
+    if ([...name].length > LOOK_NAME_MAX) return res.status(400).json({ error: `名前は${LOOK_NAME_MAX}文字までです` });
+    patch.name = name || null;
+  }
+  const look = { ...(s.look && typeof s.look === "object" ? s.look : {}) };
+  for (const [k, v] of Object.entries(patch)) v ? (look[k] = v) : delete look[k];
+  try {
+    live.writeSession({ ...live.readSession(sessionId), look });
+  } catch (err) {
+    return res.status(500).json({ error: `保存できませんでした: ${err.message}` });
+  }
+  req.ctx.refreshSessions();
+  res.json({ ok: true, look });
+});
+
 api.get("/rooms", (req, res) => {
   const layout = parseLayout(req.query.layout);
   if (!layout) return badLayout(res, req.query.layout);
@@ -400,6 +468,7 @@ api.patch("/agents/:agentId/name", (req, res) => {
 
     const oldStatePath = path.join(req.ctx.paths.stateDir, `${agentId}.json`);
     const newStatePath = path.join(req.ctx.paths.stateDir, `${confirmedSlug}.json`);
+    req.ctx.renameAppearance(agentId, confirmedSlug); // the look chosen on the dashboard follows
     if (agentId !== confirmedSlug && fs.existsSync(oldStatePath)) fs.renameSync(oldStatePath, newStatePath);
 
     const oldSprite = path.join(req.ctx.paths.charDir, `${agentId}.png`);

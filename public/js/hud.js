@@ -69,6 +69,13 @@ async function patchJson(url, payload) {
   return body;
 }
 
+async function putJson(url, payload) {
+  const res = await fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `保存に失敗しました（HTTP ${res.status}）`);
+  return body;
+}
+
 async function postJson(url, payload) {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
   const body = await res.json().catch(() => ({}));
@@ -287,6 +294,86 @@ function tickPermissionElapsed() {
     const ss = String(secs % 60).padStart(2, "0");
     span.textContent = `${mm}:${ss}`;
   });
+}
+
+// ---- clothing color and work room (design 19 §7.2) -----------------------------
+const COLOR_NAMES = { red: "赤", blue: "青", green: "緑", yellow: "黄", purple: "紫", magenta: "赤紫", orange: "橙", pink: "桃", cyan: "水色" };
+let lookColors = null; // [{ key, main }] from /api/looks
+async function loadLookColors() {
+  if (lookColors) return lookColors;
+  try {
+    const res = await fetch("/api/looks");
+    lookColors = res.ok ? (await res.json()).colors : [];
+  } catch {
+    lookColors = [];
+  }
+  return lookColors;
+}
+
+// Standard characters only: a character with its own image has no clothes to color.
+function lookColorHtml(agent, currentKey, resetLabel) {
+  if (agent.spriteUrl || agent.animation) return `<p class="hint">自分の画像を使っているので、服の色は変えられません。</p>`;
+  const chips = (lookColors || [])
+    .map((c) => `<button type="button" class="look-chip${currentKey === c.key ? " on" : ""}" data-look-color="${escapeHtml(c.key)}" style="--chip:${escapeHtml(c.main)}" aria-pressed="${currentKey === c.key}" title="${escapeHtml(COLOR_NAMES[c.key] || c.key)}" aria-label="${escapeHtml(COLOR_NAMES[c.key] || c.key)}"></button>`)
+    .join("");
+  return `<div class="look-chips">${chips}<button type="button" class="btn look-reset" data-look-color=""${currentKey ? "" : " disabled"}>${escapeHtml(resetLabel)}</button></div>`;
+}
+
+function lookRoomHtml(currentId, autoLabel) {
+  const rooms = (store.rooms && store.rooms.rooms) || [];
+  const opts = rooms.map((r) => `<option value="${escapeHtml(r.id)}"${r.id === currentId ? " selected" : ""}>${escapeHtml(r.label)}</option>`).join("");
+  return `<select class="look-room" aria-label="働く部屋"><option value=""${currentId ? "" : " selected"}>${escapeHtml(autoLabel)}</option>${opts}</select>`;
+}
+
+function agentLookHtml(agent) {
+  const look = agent.look || {};
+  const auto = agent.defRoom ? "定義ファイルの部屋（room:）" : "自動（名前と説明のキーワードで決まる）";
+  return `
+    <div class="look-editor" data-look-for="agent">
+      <div class="at-label">服の色</div>
+      ${lookColorHtml(agent, look.color, agent.defColor ? "定義ファイルの色に戻す" : "自動の色に戻す")}
+      <div class="at-label">働く部屋</div>
+      ${lookRoomHtml(look.room, auto)}
+      <div class="appearance-notes">ここで選んだものが、定義ファイル（.claude/agents/）の指定より優先されます。定義ファイルは書き換えません。選んだ部屋を削除すると、元の決め方に戻ります。</div>
+      <div class="look-msg" role="status"></div>
+    </div>`;
+}
+
+// Saves on every choice. `url` is the agent's or the conversation's look API.
+// The panel is redrawn when the saved look comes back, so the message is kept
+// here and shown again for a few seconds.
+let lookMsg = { url: null, cls: "", text: "", until: 0 };
+function attachLookHandlers(url) {
+  const box = document.querySelector("#agent-detail-panel .look-editor");
+  if (!box) return;
+  const show = (cls, text, ms) => {
+    lookMsg = { url, cls, text, until: Date.now() + ms };
+    const el = document.querySelector("#agent-detail-panel .look-msg");
+    if (el) {
+      el.className = `look-msg ${cls}`;
+      el.textContent = text;
+    }
+  };
+  if (lookMsg.url === url && Date.now() < lookMsg.until) show(lookMsg.cls, lookMsg.text, lookMsg.until - Date.now());
+  const save = async (patch) => {
+    show("appearance-notes", "保存中…", 10000);
+    try {
+      await putJson(url, patch);
+      show("appearance-success", "✓ 保存しました", 4000);
+    } catch (err) {
+      show("appearance-error", err.message, 8000);
+    }
+  };
+  for (const b of box.querySelectorAll("[data-look-color]")) b.addEventListener("click", () => save({ color: b.dataset.lookColor || null }));
+  box.querySelector(".look-room")?.addEventListener("change", (e) => save({ room: e.target.value || null }));
+  const nameBtn = box.querySelector(".look-name-save");
+  if (nameBtn) {
+    const input = box.querySelector(".look-name");
+    const send = () => save({ name: input.value.trim() || null });
+    nameBtn.addEventListener("click", send);
+    input.addEventListener("keydown", (e) => e.key === "Enter" && send());
+    box.querySelector(".look-name-reset")?.addEventListener("click", () => save({ name: null }));
+  }
 }
 
 function agentRenameHtml(agent) {
@@ -692,11 +779,25 @@ function attachStaleHelpHandlers(agent) {
   if (investigateOpen) loadInvestigate(agent);
 }
 
-// A main conversation (design 19 §6.3) has no definition file: no rename, no
-// image, no report history. Say where its waits are answered instead.
+// A main conversation (design 19 §6.3) has no definition file: no image, no
+// report history. Its name, color and room are kept with the conversation's
+// record (§7.2) and are gone when the conversation ends.
 function sessionDetailHtml(agent) {
-  return `<p class="hint">メインの会話です。名前は最後の指示の先頭40文字で、変更や画像の差し替えはできません。報告の履歴にも入りません。</p>
-    ${agent.pendingPermission ? `<p class="hint">許可や質問への回答は、「操作待ち」タブか、会話を開いている端末で行います。</p>` : ""}`;
+  const look = agent.look || {};
+  return `<p class="hint">メインの会話です。画像の差し替えはできず、報告の履歴にも入りません。</p>
+    ${agent.pendingPermission ? `<p class="hint">許可や質問への回答は、「操作待ち」タブか、会話を開いている端末で行います。</p>` : ""}
+    <div class="look-editor" data-look-for="session">
+      <div class="at-label">名前</div>
+      <div class="row"><input type="text" class="look-name" maxlength="40" value="${escapeHtml(look.named ? agent.displayName : "")}" placeholder="${escapeHtml(look.named ? "" : agent.displayName)}" aria-label="会話の名前" />
+        <button class="btn look-name-save" type="button">変更</button>
+        <button class="btn look-name-reset" type="button"${look.named ? "" : " disabled"}>元に戻す</button></div>
+      <div class="appearance-notes">名前を付けない間は、最後の指示の先頭40文字が名前になります。付けた名前は、次の指示が来ても変わりません。会話が終わると消えます。</div>
+      <div class="at-label">服の色</div>
+      ${lookColorHtml(agent, look.color, "標準の色に戻す")}
+      <div class="at-label">作業する部屋</div>
+      ${lookRoomHtml(look.room, "フリーデスク")}
+      <div class="look-msg" role="status"></div>
+    </div>`;
 }
 
 function renderAgentDetail() {
@@ -717,6 +818,9 @@ function renderAgentDetail() {
   if (agentContexts.agentId !== agent.agentId) loadAgentContexts(agent.agentId, { reset: true });
 
   const scrollTop = panel.scrollTop;
+  // A conversation's name being typed survives the redraw (its status changes often).
+  const typing = panel.querySelector(".look-name");
+  const kept = typing && typing.dataset.for === agent.agentId ? { value: typing.value, focused: document.activeElement === typing, edited: typing.dataset.edited === "1" } : null;
   panel.innerHTML = `
     <h3>${escapeHtml(agent.displayName)}</h3>
     <div class="meta">
@@ -740,6 +844,9 @@ function renderAgentDetail() {
       <h4>名前</h4>
       ${agentRenameHtml(agent)}
 
+      <h4>服の色と働く部屋</h4>
+      ${agentLookHtml(agent)}
+
       <h4>見た目</h4>
       ${agentAppearanceEditorHtml(agent)}
 
@@ -747,7 +854,17 @@ function renderAgentDetail() {
       ${agentAnimationEditorHtml(agent)}
     </details>`}
   `;
+  if (!lookColors) loadLookColors().then(() => renderAgentDetail());
   if (agent.kind === "session") {
+    const input = panel.querySelector(".look-name");
+    input.dataset.for = agent.agentId;
+    input.addEventListener("input", () => (input.dataset.edited = "1"));
+    if (kept && kept.edited) {
+      input.value = kept.value;
+      input.dataset.edited = "1";
+      if (kept.focused) input.focus();
+    }
+    attachLookHandlers(`/api/sessions/${encodeURIComponent(agent.sessionId)}/look`);
     panel.scrollTop = scrollTop;
     return;
   }
@@ -757,6 +874,7 @@ function renderAgentDetail() {
   attachAgentContextsHandlers();
 
   attachAgentRenameHandlers(agent.agentId);
+  attachLookHandlers(`/api/agents/${encodeURIComponent(agent.agentId)}/look`);
   attachAgentAppearanceHandlers(agent.agentId);
   attachAgentAnimationHandlers(agent.agentId);
   if (isStale(agent)) attachStaleHelpHandlers(agent);

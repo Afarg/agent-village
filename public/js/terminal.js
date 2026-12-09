@@ -93,6 +93,7 @@ function addView(info, { activate = false, area } = {}) {
   const el = makePanel(info);
   const v = { id: info.id, info, el, term: null, fit: null, ws: null, closing: false, retry: 0, exited: !info.alive };
   views.set(info.id, v);
+  applyLook(v); // panel background before xterm exists
   registerTab({
     id: info.id,
     label: tabLabel(info),
@@ -114,22 +115,74 @@ function addView(info, { activate = false, area } = {}) {
   return v;
 }
 
+// ---- look: font size and colors (design 19 §7.2) -------------------------------------
+// Kept in this browser for every project; applied to every open terminal at once.
+const LOOK_KEY = "agentVillage.terminalLook";
+const SIZES = { s: { label: "小", px: 12 }, m: { label: "中", px: 13 }, l: { label: "大", px: 16 } };
+const THEMES = {
+  dark: { label: "黒", theme: { background: "#14100c", foreground: "#f5e9d3", cursor: "#e8a33d", cursorAccent: "#14100c", selectionBackground: "rgba(232, 163, 61, 0.35)" } },
+  navy: { label: "紺", theme: { background: "#0f1a2e", foreground: "#e6edf7", cursor: "#e8a33d", cursorAccent: "#0f1a2e", selectionBackground: "rgba(120, 170, 255, 0.35)" } },
+  light: {
+    label: "白",
+    // Pale ANSI colors are darkened so text written for a dark background stays readable.
+    theme: { background: "#fbf8f2", foreground: "#2a2018", cursor: "#b5651d", cursorAccent: "#fbf8f2", selectionBackground: "rgba(181, 101, 29, 0.3)", black: "#2a2018", white: "#6b6258", brightBlack: "#7a6f64", brightWhite: "#3a3029", yellow: "#8a5d00", brightYellow: "#755000", cyan: "#0f6e78", brightCyan: "#0b5a62", green: "#2f6b1f", brightGreen: "#28591a" },
+  },
+};
+export function terminalLook() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(LOOK_KEY) || "{}") || {};
+  } catch {
+    // broken value: the defaults
+  }
+  return { size: SIZES[saved.size] ? saved.size : "m", theme: THEMES[saved.theme] ? saved.theme : "dark" };
+}
+
+function applyLook(v) {
+  const look = terminalLook();
+  v.el.style.background = THEMES[look.theme].theme.background;
+  if (!v.term) return;
+  v.term.options.fontSize = SIZES[look.size].px;
+  v.term.options.theme = THEMES[look.theme].theme;
+  fitView(v); // a new font size means new rows and columns
+}
+
+export function setTerminalLook(patch) {
+  try {
+    localStorage.setItem(LOOK_KEY, JSON.stringify({ ...terminalLook(), ...patch }));
+  } catch {
+    // private mode: this page only
+  }
+  for (const v of views.values()) applyLook(v);
+}
+
+// Other browser tabs follow.
+window.addEventListener("storage", (e) => {
+  if (e.key === LOOK_KEY) for (const v of views.values()) applyLook(v);
+});
+
+function lookItems() {
+  const look = terminalLook();
+  const mark = (on) => (on ? "✓ " : "　");
+  return [
+    { note: "文字の大きさ" },
+    ...Object.entries(SIZES).map(([k, s]) => ({ label: `${mark(look.size === k)}${s.label}（${s.px}px）`, run: () => setTerminalLook({ size: k }) })),
+    { note: "配色" },
+    ...Object.entries(THEMES).map(([k, t]) => ({ label: `${mark(look.theme === k)}${t.label}`, run: () => setTerminalLook({ theme: k }) })),
+  ];
+}
+
 function createXterm(v) {
+  const look = terminalLook();
   const term = new window.Terminal({
     allowProposedApi: true, // unicode11 addon
     cursorBlink: true,
     fontFamily: '"Cascadia Mono", Consolas, Menlo, "MS Gothic", monospace',
-    fontSize: 13,
+    fontSize: SIZES[look.size].px,
     scrollback: 5000,
     macOptionIsMeta: true,
     macOptionClickForcesSelection: true,
-    theme: {
-      background: "#14100c",
-      foreground: "#f5e9d3",
-      cursor: "#e8a33d",
-      cursorAccent: "#14100c",
-      selectionBackground: "rgba(232, 163, 61, 0.35)",
-    },
+    theme: THEMES[look.theme].theme,
   });
   const fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -383,6 +436,8 @@ function headerItems() {
     { sep: true },
     { label: bottomShown() ? "下のパネルを隠す（Ctrl+`）" : "下のパネルを表示する（Ctrl+`）", run: () => toggleBottom() },
     { label: "タブの配置を最初に戻す", run: resetLayout },
+    { sep: true },
+    ...lookItems(),
     { label: "終了…（会話とシェルを止めるか選ぶ）", run: quitFlow },
     { sep: true },
     { label: "ターミナル機能を OFF にする…", run: disableFlow },

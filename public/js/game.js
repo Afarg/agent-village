@@ -1111,6 +1111,16 @@ class VillageScene extends Phaser.Scene {
 
     if (!prevAgent || prevAgent.status !== nextAgent.status) {
       this.handleStatusChange(entry, prevAgent?.status, nextAgent);
+    } else if (prevAgent.roomId !== nextAgent.roomId && (nextAgent.status === "working" || nextAgent.status === "assigned") && entry.roomId !== "break") {
+      // Work room chosen on the dashboard (design 19 §7.2): walk over to it.
+      const status = nextAgent.status;
+      this.walkTo(entry, this.roomTargetFor(nextAgent), () => {
+        entry.roomId = nextAgent.roomId;
+        this.setWorkingAnim(entry, status === "working");
+      });
+    }
+    if (prevAgent && prevAgent.paletteMain !== nextAgent.paletteMain && nextAgent.status !== "error") {
+      entry.body.setFillStyle(colorInt(nextAgent.paletteMain)); // clothing color (§7.2)
     }
 
     const prevAnimJson = JSON.stringify(prevAgent?.animation || null);
