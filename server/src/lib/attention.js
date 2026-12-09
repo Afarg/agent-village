@@ -20,7 +20,8 @@ const DELETE_AFTER_MS = 7 * 24 * 3600 * 1000;
 const CONNECT_GRACE_MS = 1500;
 const MAX_OPEN = 200;
 const MAIN_WAIT_MS = 3540 * 1000; // a little under the hook's timeout (hookSetup.js)
-const MESSAGE_MAX = 500;
+const MESSAGE_MAX = 2000; // a plan revision request can be longer than a reason
+const ANSWER_MAX = 4000;
 const WAIT_SEC = { min: 0, max: 300, fallback: 60 };
 
 const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
@@ -102,7 +103,9 @@ function createAttention({ settingsFile, onChange }) {
       requestedAt: Number.isFinite(Date.parse(w.requestedAt)) ? w.requestedAt : new Date().toISOString(),
     };
     const { enabled, subagentWaitSec } = settings();
-    const answerable = enabled && body.answerable === true && wait.kind === "permission" && !!body.input && typeof body.input === "object";
+    const input = body.input && typeof body.input === "object" ? body.input : null;
+    // Questions and plans are answered too (design 19 §7); a question needs its list.
+    const answerable = enabled && body.answerable === true && !!input && (wait.kind !== "question" || (Array.isArray(input.questions) && input.questions.length > 0));
     // A subagent's terminal prompt only appears once the hook lets go.
     if (wait.agentId && (!answerable || subagentWaitSec === 0)) {
       res.json({ behavior: "release" });
@@ -145,7 +148,21 @@ function createAttention({ settingsFile, onChange }) {
   }
 
   // ---- page side -----------------------------------------------------------
-  async function answer(requestId, { behavior, message, inputHash } = {}) {
+  // Every question answered with a non-empty string (the hook checks again).
+  function questionAnswers(input, answers) {
+    if (!answers || typeof answers !== "object" || Array.isArray(answers)) return null;
+    const questions = input.questions.map((q) => q && q.question).filter((q) => typeof q === "string");
+    if (Object.keys(answers).length !== questions.length) return null;
+    const out = {};
+    for (const q of questions) {
+      const a = answers[q];
+      if (typeof a !== "string" || !a.trim() || a.length > ANSWER_MAX) return null;
+      out[q] = a.trim();
+    }
+    return out;
+  }
+
+  async function answer(requestId, { behavior, message, inputHash, answers } = {}) {
     if (!["allow", "deny", "release"].includes(behavior)) return { status: 400, error: "behavior は allow / deny / release で指定してください" };
     if (message !== undefined && typeof message !== "string") return { status: 400, error: "理由は文字列で指定してください" };
     const entry = open.get(requestId);
@@ -155,6 +172,10 @@ function createAttention({ settingsFile, onChange }) {
       return { status: 409, reason: "changed", error: "表示中の内容と一致しません。画面を読み直してください" };
     }
     const reply = { behavior };
+    if (behavior === "allow" && entry.wait.kind === "question") {
+      reply.answers = questionAnswers(entry.input, answers);
+      if (!reply.answers) return { status: 400, error: "すべての質問に答えてください" };
+    }
     if (behavior === "deny") reply.message = (message || "").trim().slice(0, MESSAGE_MAX) || "ユーザーが Agent Village の画面から拒否しました";
     if (!(await finish(entry, reply))) return { status: 409, reason: "gone", error: "届く前に、端末側で回答されたか終了していました" };
     return { ok: true };
@@ -177,6 +198,8 @@ function createAttention({ settingsFile, onChange }) {
   function snapshot({ withContent, describeProject }) {
     const byId = new Map(sessions.map((s) => [s.sessionId, s]));
     const title = (id) => (withContent && byId.get(id) && byId.get(id).title) || null;
+    // The dashboard terminal the conversation runs in (null: a terminal outside).
+    const terminalOf = (id) => (byId.get(id) && /^[0-9a-f]{16}$/.test(byId.get(id).terminalId || "") ? byId.get(id).terminalId : null);
     const listed = (w) => !open.has(w.requestId) && ageMs(w.requestedAt) >= CONNECT_GRACE_MS && ageMs(w.requestedAt) < HIDE_AFTER_MS;
     const all = [...[...open.values()].map((e) => e.wait), ...waits.filter(listed)];
     const busy = new Set(all.filter((w) => !w.agentId).map((w) => w.sessionId));
@@ -200,12 +223,13 @@ function createAttention({ settingsFile, onChange }) {
             answerable,
             input: answerable ? e.input : null,
             inputHash: answerable ? w.inputHash : null,
+            terminalId: withContent ? terminalOf(w.sessionId) : null,
           };
         }),
       idle: sessions
         .filter((s) => s.status === "waiting_input" && !busy.has(s.sessionId) && ageMs(s.updatedAt) < HIDE_AFTER_MS)
         .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-        .map((s) => ({ sessionId: s.sessionId, project: describeProject(s.project), sessionTitle: title(s.sessionId), since: s.updatedAt })),
+        .map((s) => ({ sessionId: s.sessionId, project: describeProject(s.project), sessionTitle: title(s.sessionId), since: s.updatedAt, terminalId: withContent ? terminalOf(s.sessionId) : null })),
       // Names of the main conversations, for their characters (§6.3). Token-checked pages only.
       titles: withContent ? Object.fromEntries(sessions.filter((s) => s.title).map((s) => [s.sessionId, s.title])) : {},
       settings: settings(),

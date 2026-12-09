@@ -129,7 +129,7 @@ function createProjectContext(root, { assetBase }) {
         log: [],
         result: null,
         updatedAt: s.updatedAt,
-        pendingPermission: wait ? { tool: wait.tool, requestedAt: wait.requestedAt } : null,
+        pendingPermission: wait ? { tool: wait.tool, requestedAt: wait.requestedAt, ...(wait.kind !== "permission" ? { kind: wait.kind } : {}) } : null,
         spriteUrl: null,
         animation: null,
       };

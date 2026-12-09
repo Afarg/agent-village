@@ -83,9 +83,9 @@ function request(method, urlPath, { headers = {}, body, port = PORT } = {}) {
 }
 
 // Runs the hook the way Claude Code does. `done` resolves when it exits.
-function hook(payload, { cwd = PROJECT, raw } = {}) {
+function hook(payload, { cwd = PROJECT, raw, env = {} } = {}) {
   const t0 = Date.now();
-  const child = spawn(process.execPath, [HOOK], { env: { ...ENV, CLAUDE_PROJECT_DIR: cwd }, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [HOOK], { env: { ...ENV, CLAUDE_PROJECT_DIR: cwd, ...env }, stdio: ["pipe", "pipe", "pipe"] });
   const h = { child, out: "", err: "", exited: false };
   child.stdout.on("data", (c) => (h.out += c));
   child.stderr.on("data", (c) => (h.err += c));
@@ -263,6 +263,73 @@ async function main() {
   await h.done;
   check("deny carries the reason", decision(h).behavior === "deny" && decision(h).message === "先にテストを直して" && h.code === 0);
 
+  console.log("questions and plans (design 19 §7)");
+  const questions = [
+    { question: "どちらの色？", header: "色", options: [{ label: "赤", description: "あかいろ" }, { label: "青", description: "あおいろ" }], multiSelect: false },
+    { question: "どれを入れる？", header: "果物", options: [{ label: "りんご" }, { label: "みかん" }, { label: "ぶどう" }], multiSelect: true },
+  ];
+  const askQ = (extra = {}) => hook({ hook_event_name: "PermissionRequest", session_id: "s1", tool_name: "AskUserQuestion", tool_input: { questions }, ...extra });
+  h = askQ();
+  w = await findWait("s1");
+  check("question: answerable with its choices", w.kind === "question" && w.answerable && w.input.questions.length === 2, JSON.stringify(w.kind));
+  check("question: allow without answers refused", (await answer(w.requestId, { behavior: "allow", inputHash: w.inputHash })).status === 400);
+  check("question: one question left unanswered refused", (await answer(w.requestId, { behavior: "allow", inputHash: w.inputHash, answers: { "どちらの色？": "赤" } })).status === 400);
+  check("question: an unknown question refused", (await answer(w.requestId, { behavior: "allow", inputHash: w.inputHash, answers: { "どちらの色？": "赤", "別の質問": "x" } })).status === 400);
+  check("question: an empty answer refused", (await answer(w.requestId, { behavior: "allow", inputHash: w.inputHash, answers: { "どちらの色？": " ", "どれを入れる？": "りんご" } })).status === 400);
+  check("question: still waiting", !h.exited && h.out === "");
+  r = await answer(w.requestId, { behavior: "allow", inputHash: w.inputHash, answers: { "どちらの色？": "緑がいい", "どれを入れる？": "りんご, ぶどう" } });
+  await h.done;
+  let d = decision(h);
+  check("question: answers go back inside the original input", r.status === 200 && d.behavior === "allow" && JSON.stringify(d.updatedInput.questions) === JSON.stringify(questions) && d.updatedInput.answers["どちらの色？"] === "緑がいい" && d.updatedInput.answers["どれを入れる？"] === "りんご, ぶどう", h.out);
+  check("question: off the list", !!(await noWait("s1")));
+
+  h = askQ();
+  w = await findWait("s1");
+  await answer(w.requestId, { behavior: "deny", inputHash: w.inputHash, message: "あとで決めます" });
+  await h.done;
+  check("question: can be declined with a reason", decision(h).behavior === "deny" && decision(h).message === "あとで決めます");
+
+  h = askQ();
+  w = await findWait("s1");
+  h.child.kill(); // answered in the terminal: the hook is let go...
+  await h.done;
+  await event("PostToolUse", "s1", { tool_name: "AskUserQuestion", tool_input: { questions, answers: { "どちらの色？": "赤", "どれを入れる？": "みかん" } } });
+  check("question answered in the terminal: cleared although the input now holds answers", !!(await noWait("s1")));
+
+  const plan = ["# 計画", "", "1. テストを書く", "2. 直す"].join("\n");
+  const askP = () => hook({ hook_event_name: "PermissionRequest", session_id: "s1", tool_name: "ExitPlanMode", tool_input: { plan, planFilePath: "C:/plans/x.md" }, permission_mode: "plan" });
+  h = askP();
+  w = await findWait("s1");
+  check("plan: answerable with the whole plan", w.kind === "plan" && w.answerable && w.input.plan === plan);
+  await answer(w.requestId, { behavior: "allow", inputHash: w.inputHash });
+  await h.done;
+  d = decision(h);
+  check("plan: approval carries the original input (a plain allow does not pass, §3 K)", d.behavior === "allow" && d.updatedInput && d.updatedInput.plan === plan && d.updatedInput.planFilePath === "C:/plans/x.md", h.out);
+  h = askP();
+  w = await findWait("s1");
+  await answer(w.requestId, { behavior: "deny", inputHash: w.inputHash, message: "計画の修正をお願いします: 手順を分けて" });
+  await h.done;
+  check("plan: a revision request is a deny with the text", decision(h).behavior === "deny" && decision(h).message.includes("手順を分けて"));
+  const long = "あ".repeat(1500);
+  h = askP();
+  w = await findWait("s1");
+  await answer(w.requestId, { behavior: "deny", inputHash: w.inputHash, message: long });
+  await h.done;
+  check("plan: a long revision request is kept (up to 2000)", decision(h).message === long);
+
+  console.log("the terminal a conversation runs in (design 19 §7)");
+  const TID = "0123456789abcdef";
+  await event("UserPromptSubmit", "s3", { prompt: "端末のテスト" }, { env: { AGENT_VILLAGE_TERMINAL_ID: TID } });
+  h = hook({ hook_event_name: "PermissionRequest", session_id: "s3", tool_name: "Bash", tool_input: { command: "echo t" } }, { env: { AGENT_VILLAGE_TERMINAL_ID: TID } });
+  w = await findWait("s3", (x) => x.terminalId); // the session file is re-read a moment later
+  check("dashboard terminal: its id is listed", !!w && w.terminalId === TID);
+  check("a page without the token does not get it", (await attention({})).waits.find((x) => x.sessionId === "s3").terminalId === null);
+  await answer(w.requestId, { behavior: "allow", inputHash: w.inputHash });
+  await h.done;
+  await event("UserPromptSubmit", "s3", { prompt: "外で続き" }, { env: { AGENT_VILLAGE_TERMINAL_ID: "../../bad" } });
+  check("resumed outside (or a bad id): no terminal", JSON.parse(fs.readFileSync(path.join(DATA, "live", "sessions", "s3.json"), "utf8")).terminalId === null);
+  await event("SessionEnd", "s3");
+
   h = ask("s1", "echo gone");
   w = await findWait("s1");
   h.child.kill();
@@ -285,11 +352,14 @@ async function main() {
     check(`allowed in the terminal, ${name}: off the list, hook let go`, !!(await noWait("s1")) && !!(await until(() => h.exited, 3000)) && h.out === "" && h.code === 0);
   }
 
-  for (const [tool, input, kind] of [["AskUserQuestion", { questions: [] }, "question"], ["ExitPlanMode", { plan: "x" }, "plan"]]) {
+  // Phase A refused every question and plan here; since phase C (design 19 §7)
+  // they are answered from the list (checked above). A question without any
+  // question in it still can't be.
+  for (const [tool, input, kind] of [["AskUserQuestion", { questions: [] }, "question"]]) {
     h = ask("s1", "", { tool_name: tool, tool_input: input });
     w = await findWait("s1");
     r = await answer(w.requestId, { behavior: "allow", inputHash: w.inputHash });
-    check(`${tool}: listed as ${kind}, plain allow refused`, w.kind === kind && !w.answerable && r.status === 403);
+    check(`${tool} with no questions: listed as ${kind}, not answerable`, w.kind === kind && !w.answerable && r.status === 403);
     h.child.kill();
     await noWait("s1");
   }

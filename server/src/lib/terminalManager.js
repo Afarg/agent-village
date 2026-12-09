@@ -178,6 +178,9 @@ function create({ root, kind, mode, cols, rows }) {
   if (!KINDS.includes(kind)) return { error: "bad-kind", message: "kind は claude か shell で指定してください" };
   if (liveCount() >= MAX_LIVE) return { error: "too-many", message: `同時に動かせるのは ${MAX_LIVE} 個までです。使っていないタブを閉じてください` };
   const env = childEnv();
+  const id = crypto.randomBytes(8).toString("hex");
+  // The hook records it, so the 操作待ち list can open this tab (design 19 §7).
+  env.AGENT_VILLAGE_TERMINAL_ID = id;
   const spec = launchSpec(kind, mode === "continue" ? "continue" : "new", env);
   if (spec.error === "claude-missing") return { error: "claude-missing", message: "Claude Code（claude コマンド）が見つかりません。先に Claude Code をインストールしてログインしてください" };
 
@@ -191,7 +194,7 @@ function create({ root, kind, mode, cols, rows }) {
   }
 
   const t = {
-    id: crypto.randomBytes(8).toString("hex"),
+    id,
     kind,
     mode: kind === "claude" ? (mode === "continue" ? "continue" : "new") : null,
     title: nextTitle(kind, spec.label),

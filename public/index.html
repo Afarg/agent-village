@@ -77,12 +77,12 @@
           <div id="attention-msg" role="status" hidden></div>
           <p id="attention-note" class="at-note" hidden></p>
           <p id="attention-empty" class="hint" hidden>操作を待っているものはありません。全プロジェクトの許可待ち・質問・次の指示待ちが、ここに出ます。</p>
-          <section hidden><h2>許可待ち</h2><div id="attention-open"></div></section>
+          <section hidden><h2>許可・回答待ち</h2><div id="attention-open"></div></section>
           <section hidden><h2>端末で答えるもの</h2><div id="attention-terminal"></div></section>
           <section hidden><h2>次の指示待ち</h2><div id="attention-idle"></div></section>
           <details class="at-settings">
-            <summary>画面からの許可・拒否: <b id="approval-state">オフ</b></summary>
-            <label class="at-check"><input type="checkbox" id="approval-enabled" /> この一覧から許可・拒否できるようにする</label>
+            <summary>画面からの許可・拒否・回答: <b id="approval-state">オフ</b></summary>
+            <label class="at-check"><input type="checkbox" id="approval-enabled" /> この一覧から許可・拒否、質問への回答、計画の承認をできるようにする</label>
             <p class="at-sub">許可すると、Claude Code がその操作をすぐに実行します。内容を確かめてから押してください。オフのときは、今までどおり端末で答えます。端末で先に許可した操作は、終わるまで一覧に残ることがあります。</p>
             <div class="row"><label for="approval-wait">サブエージェントの返事を待つ秒数</label>
               <input type="number" id="approval-wait" min="0" max="300" step="1" />

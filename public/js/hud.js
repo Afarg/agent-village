@@ -218,7 +218,7 @@ function agentRowHtml(a) {
         ${pp ? `<button class="pp-caret" type="button" aria-expanded="${expanded}" aria-label="権限待ちの詳細を開閉">${expanded ? "▾" : "▸"}</button>` : ""}
         ${
           pp
-            ? `<div class="pp-dropdown" ${expanded ? "" : "hidden"}>🔒 <b>${escapeHtml(pp.tool)}</b> の実行許可を待っています ・ <span class="pp-elapsed" data-requested-at="${escapeHtml(pp.requestedAt)}">00:00</span>経過</div>`
+            ? `<div class="pp-dropdown" ${expanded ? "" : "hidden"}>${pp.kind === "question" ? "❓ 質問への回答を待っています" : pp.kind === "plan" ? "📝 計画の承認を待っています" : `🔒 <b>${escapeHtml(pp.tool)}</b> の実行許可を待っています`} ・ <span class="pp-elapsed" data-requested-at="${escapeHtml(pp.requestedAt)}">00:00</span>経過</div>`
             : ""
         }
       </li>`;

@@ -234,6 +234,32 @@ function handlePermissionRequest(payload, projectRoot) {
 // ---- conversations and waits of all projects (docs/design/19 §5.1-§5.5) ------
 const MAX_INPUT_BYTES = 2 * 1024 * 1024;
 const KIND = { AskUserQuestion: "question", ExitPlanMode: "plan" };
+// Set by the dashboard on the terminals it starts (design 19 §7), so the list can open that tab.
+const TERMINAL_ID = /^[0-9a-f]{16}$/.test(process.env.AGENT_VILLAGE_TERMINAL_ID || "") ? process.env.AGENT_VILLAGE_TERMINAL_ID : null;
+
+// The answers to a question come back inside its input (PostToolUse), so they
+// are left out of the hash that ties the two together.
+function waitHash(tool, input, token) {
+  if (tool === "AskUserQuestion" && input && typeof input === "object") {
+    const { answers, ...rest } = input;
+    return live.inputHash(tool, rest, token);
+  }
+  return live.inputHash(tool, input, token);
+}
+
+// The page sends only the answers; the input given back to Claude is the one
+// this hook received (design 19 §7). Every question needs a non-empty answer.
+function questionAnswers(input, answers) {
+  const questions = input && Array.isArray(input.questions) ? input.questions : null;
+  if (!questions || !questions.length || !answers || typeof answers !== "object") return null;
+  const out = {};
+  for (const q of questions) {
+    const a = q && typeof q.question === "string" ? answers[q.question] : undefined;
+    if (typeof a !== "string" || !a.trim() || a.length > 4000) return null;
+    out[q.question] = a.trim();
+  }
+  return Object.keys(answers).length === questions.length ? out : null;
+}
 
 function updateSession(payload, projectRoot, patch) {
   const now = nowIso();
@@ -245,6 +271,7 @@ function updateSession(payload, projectRoot, patch) {
     ...live.readSession(payload.session_id),
     project: path.resolve(projectRoot),
     updatedAt: now,
+    terminalId: TERMINAL_ID, // null outside the dashboard (a resumed session may move)
     ...patch,
   });
 }
@@ -290,7 +317,7 @@ function clearPendingPermission(payload, projectRoot) {
 function handlePostToolUse(payload, projectRoot) {
   const id = payload.session_id;
   if (!live.validId(id) || !live.list("waits").some((w) => w.sessionId === id)) return; // the usual case
-  const hash = live.inputHash(String(payload.tool_name || ""), payload.tool_input, live.readToken());
+  const hash = waitHash(String(payload.tool_name || ""), payload.tool_input, live.readToken());
   const gone = live.clearWaits(id, payload.agent_id || null, (w) => w.inputHash === hash);
   if (gone.length) clearPendingPermission(payload, projectRoot);
 }
@@ -315,7 +342,7 @@ async function askDashboard(payload, projectRoot) {
     agentType: payload.agent_type ? String(payload.agent_type) : null,
     tool,
     kind: KIND[tool] || "permission",
-    inputHash: live.inputHash(tool, payload.tool_input, token),
+    inputHash: waitHash(tool, payload.tool_input, token),
     requestedAt: nowIso(),
   };
   // One agent asks one thing at a time, so its earlier waits are settled.
@@ -326,7 +353,7 @@ async function askDashboard(payload, projectRoot) {
   if (!server) return;
   const answerable =
     server.approvals === true &&
-    wait.kind === "permission" &&
+    (wait.kind !== "question" || (Array.isArray(payload.tool_input && payload.tool_input.questions) && payload.tool_input.questions.length > 0)) &&
     !!payload.tool_input &&
     typeof payload.tool_input === "object" &&
     Buffer.byteLength(JSON.stringify(payload.tool_input)) <= MAX_INPUT_BYTES;
@@ -337,7 +364,14 @@ async function askDashboard(payload, projectRoot) {
   const limitMs = agentId ? (server.subagentWaitSec + 5) * 1000 : 3570 * 1000;
   const reply = await hookClient.requestDecision(server, token, { wait, answerable, ...(answerable ? { input: payload.tool_input } : {}) }, limitMs);
   if (!answerable || !reply) return;
-  if (reply.behavior === "allow") await writeDecision({ behavior: "allow" });
+  if (reply.behavior === "allow" && wait.kind === "question") {
+    const answers = questionAnswers(payload.tool_input, reply.answers);
+    if (!answers) return; // malformed: leave it to the terminal
+    await writeDecision({ behavior: "allow", updatedInput: { ...payload.tool_input, answers } });
+  } else if (reply.behavior === "allow" && wait.kind === "plan") {
+    // A plain allow does not approve a plan; the original input has to come along (§3 K, M).
+    await writeDecision({ behavior: "allow", updatedInput: payload.tool_input });
+  } else if (reply.behavior === "allow") await writeDecision({ behavior: "allow" });
   else if (reply.behavior === "deny") await writeDecision({ behavior: "deny", message: String(reply.message || "") });
   else return;
   live.remove("waits", wait.requestId);

@@ -8,6 +8,7 @@ import { showTab, setTabLabelHTML, isTabVisible } from "./dock.js";
 import { store } from "./store.js";
 import { notify, setAttentionCount } from "./alerts.js";
 import { pageUrlFor } from "./api.js";
+import { focusTerminal } from "./terminal.js";
 
 const LOCK_MS = 700;
 const DONE_MS = 3000;
@@ -78,15 +79,22 @@ function inputView(input) {
 }
 
 // ---- actions ---------------------------------------------------------------------
-async function answer(item, behavior, message) {
+const SENT = {
+  permission: { allow: "許可を送りました。", deny: (m) => `拒否${m ? "と理由" : ""}を送りました。端末で先に許可していた場合は、止まりません。` },
+  question: { allow: "回答を送りました。", deny: (m) => `答えずに断ることを${m ? "理由と一緒に" : ""}送りました。` },
+  plan: { allow: "計画の承認を送りました。この後の書き込みは、1件ずつ許可を求めてきます。", deny: () => "修正の依頼を送りました。Claude が計画を書き直します。" },
+};
+
+async function answer(item, behavior, message, answers) {
   if (busy.has(item.requestId)) return;
   busy.add(item.requestId);
   setButtons(cards.get(item.requestId));
   // "sent", not "done": the terminal may have said yes already (design 19 §8).
-  let text = { allow: "許可を送りました。", deny: `拒否${message ? "と理由" : ""}を送りました。端末で先に許可していた場合は、止まりません。`, release: null }[behavior];
+  const sent = SENT[item.kind] || SENT.permission;
+  let text = behavior === "allow" ? sent.allow : behavior === "deny" ? sent.deny(message) : null;
   let error = false;
   try {
-    await api("POST", `/api/attention/${encodeURIComponent(item.requestId)}/answer`, { behavior, inputHash: item.inputHash, ...(message ? { message } : {}) });
+    await api("POST", `/api/attention/${encodeURIComponent(item.requestId)}/answer`, { behavior, inputHash: item.inputHash, ...(message ? { message } : {}), ...(answers ? { answers } : {}) });
   } catch (err) {
     text = err.message;
     error = true;
@@ -103,7 +111,7 @@ async function answer(item, behavior, message) {
   load();
 }
 
-async function openProject(project, btn) {
+async function openProject(project, btn, hash = "") {
   if (project.current) {
     document.querySelector('#view-switcher .tab-btn[data-view="office"]')?.click();
     return;
@@ -113,7 +121,7 @@ async function openProject(project, btn) {
     if (!project.registered) await api("POST", "/api/projects", { path: project.path });
     // Opens that project in this browser tab (design 19 §6.2).
     const r = await api("POST", "/api/projects/switch", { path: project.path });
-    window.location.assign(r.url || pageUrlFor(project.pid, false));
+    window.location.assign((r.url || pageUrlFor(project.pid, false)) + hash);
   } catch (err) {
     btn.disabled = false;
     say(err.message, true);
@@ -169,18 +177,78 @@ function head(project, name, since) {
 
 const nameOf = (w) => w.agentType || w.sessionTitle || "メインの会話";
 
+// Where the conversation runs (design 19 §7): a dashboard terminal can be opened
+// from here; a terminal outside the dashboard can only be named.
+function terminalLine(item) {
+  if (item.terminalId) {
+    const go = (e) => {
+      if (!item.project.current) return openProject(item.project, e.currentTarget, `#terminal=${item.terminalId}`);
+      if (!focusTerminal(item.terminalId)) say("その会話の端末のタブは、もう閉じられています", true);
+    };
+    return h("div", { class: "at-term" }, h("button", { type: "button", class: "btn at-open-term", onclick: go, title: "この会話が動いている、ダッシュボードの端末のタブを開きます" }, "⌨ 会話の端末を開く"));
+  }
+  if (data.access !== "ok") return null;
+  return h("div", { class: "at-term at-outside", title: item.project.path }, `ダッシュボードの外の端末（PowerShell など）で動いている会話です。題名とフォルダ（${visible(item.project.path)}）で探してください`);
+}
+
+// AskUserQuestion: one block per question; multiSelect gives checkboxes. The
+// last choice of each is free text (「その他」). Returns { el, read } where read()
+// is the answers object, or a message saying what is missing.
+let formSeq = 0;
+function questionForm(input) {
+  const blocks = [];
+  const el = h("div", { class: "at-questions" });
+  const msgEl = h("div", { class: "at-form-msg", role: "alert" });
+  for (const q of Array.isArray(input.questions) ? input.questions : []) {
+    if (!q || typeof q.question !== "string") continue;
+    const name = `atq-${++formSeq}`;
+    const multi = q.multiSelect === true;
+    const box = h("fieldset", { class: "at-question" }, h("legend", { class: "at-label" }, visible(q.header ? `${q.header}: ${q.question}` : q.question)));
+    const choices = [];
+    for (const o of Array.isArray(q.options) ? q.options : []) {
+      if (!o || typeof o.label !== "string") continue;
+      const input = h("input", { type: multi ? "checkbox" : "radio", name, value: o.label });
+      choices.push(input);
+      box.append(h("label", { class: "at-choice" }, input, h("span", { class: "at-choice-label" }, visible(o.label)), o.description ? h("span", { class: "at-choice-desc" }, visible(o.description)) : null));
+    }
+    const otherPick = h("input", { type: multi ? "checkbox" : "radio", name, value: "", "aria-label": "その他" });
+    const other = h("input", { type: "text", class: "at-other-input", maxlength: "1000", placeholder: "その他（自由に入力）", "aria-label": `その他の回答: ${q.question}` });
+    other.addEventListener("input", () => (otherPick.checked = other.value.trim() !== ""));
+    box.append(h("label", { class: "at-choice at-other" }, otherPick, other));
+    blocks.push({ q, choices, otherPick, other });
+    box.addEventListener("change", () => (msgEl.textContent = ""));
+    el.append(box);
+  }
+  const read = () => {
+    const answers = {};
+    for (const { q, choices, otherPick, other } of blocks) {
+      const picked = choices.filter((c) => c.checked).map((c) => c.value);
+      if (otherPick.checked && other.value.trim()) picked.push(other.value.trim());
+      // Several choices are joined with ", " — what the terminal sends too (§7 検証 P).
+      if (!picked.length) return `「${q.question}」に答えてください`;
+      answers[q.question] = picked.join(", ");
+    }
+    return blocks.length ? answers : "質問を読み取れませんでした。端末で答えてください";
+  };
+  return { el, read, msg: msgEl };
+}
+
 function waitCard(w) {
   const who = w.agentType ? `サブエージェント${w.sessionTitle ? `（会話: ${w.sessionTitle}）` : ""}` : "メインの会話";
   const el = h("div", { class: "at-card", "data-request-id": w.requestId }, head(w.project, nameOf(w), w.requestedAt));
   const sub = h("div", { class: "at-sub" }, `${visible(who)}・${visible(w.tool || "（不明）")}`);
   el.append(sub);
+  const term = w.agentType ? null : terminalLine(w);
   if (!w.answerable) {
     const what = { question: "質問への回答を待っています。", plan: "計画の承認を待っています。", permission: "実行の許可を待っています。" }[w.kind];
     el.append(h("div", { class: "at-sub" }, `${what}会話を開いている端末で答えてください。`));
+    if (term) el.append(term);
     if (!w.connected && data.access === "ok") el.append(h("div", { class: "at-actions" }, h("button", { type: "button", class: "btn", onclick: () => dismiss({ requestId: w.requestId }) }, "一覧から消す")));
     return el;
   }
   if (w.expiresAt) sub.append(h("span", { class: "at-left", "data-until": w.expiresAt }, leftText(w.expiresAt)));
+  if (w.kind === "question") return questionCard(el, w, term);
+  if (w.kind === "plan") return planCard(el, w, term);
 
   const reason = h("input", { type: "text", class: "at-reason-input", maxlength: "500", placeholder: "例: 先にテストを直して", "aria-label": "拒否の理由（なくても送れます）" });
   const main = h("div", { class: "at-actions" });
@@ -207,6 +275,64 @@ function waitCard(w) {
     )
   );
   el.append(inputView(w.input), main, deny);
+  if (term) el.append(term);
+  return el;
+}
+
+const releaseBtn = (w) => h("button", { type: "button", class: "btn", "data-act": "release", title: "画面では答えず、端末の確認画面で答えます", onclick: () => answer(w, "release") }, "端末で答える");
+
+function questionCard(el, w, term) {
+  const form = questionForm(w.input);
+  const msg = form.msg;
+  const send = () => {
+    const a = form.read();
+    if (typeof a === "string") {
+      msg.textContent = a;
+      return;
+    }
+    msg.textContent = "";
+    answer(w, "allow", null, a);
+  };
+  el.append(
+    h("div", { class: "at-sub" }, "質問に答えてください。"),
+    form.el,
+    msg,
+    h("div", { class: "at-actions" }, h("button", { type: "button", class: "btn at-allow", "data-act": "answer", onclick: send }, "回答を送る"), releaseBtn(w))
+  );
+  if (term) el.append(term);
+  return el;
+}
+
+// ExitPlanMode: the whole plan, then 進める (allow with the original input, §3 M)
+// or 修正を頼む (deny with what to change, §3 N).
+function planCard(el, w, term) {
+  const plan = typeof w.input.plan === "string" ? w.input.plan : JSON.stringify(w.input, null, 2);
+  const reason = h("textarea", { class: "at-reason-input at-plan-reason", maxlength: "2000", rows: "3", placeholder: "例: テストを先に書く手順を足して", "aria-label": "直してほしいところ" });
+  const main = h("div", { class: "at-actions" });
+  const fix = h("div", { class: "at-deny", hidden: true });
+  const toggle = (on) => {
+    main.hidden = on;
+    fix.hidden = !on;
+    if (on) reason.focus();
+    lock(cards.get(w.requestId));
+  };
+  main.append(
+    h("button", { type: "button", class: "btn at-allow", "data-act": "allow", onclick: () => answer(w, "allow") }, "この計画で進める"),
+    h("button", { type: "button", class: "btn at-no", "data-act": "deny", onclick: () => toggle(true) }, "修正を頼む"),
+    releaseBtn(w)
+  );
+  fix.append(
+    h("div", { class: "at-label" }, "直してほしいところ"),
+    reason,
+    h(
+      "div",
+      { class: "at-actions" },
+      h("button", { type: "button", class: "btn at-no", "data-act": "deny-send", onclick: () => answer(w, "deny", reason.value.trim() ? `計画の修正をお願いします: ${reason.value.trim()}` : "計画の修正をお願いします") }, "修正の依頼を送る"),
+      h("button", { type: "button", class: "btn", "data-act": "deny-back", onclick: () => toggle(false) }, "戻る")
+    )
+  );
+  el.append(h("div", { class: "at-label" }, "計画"), h("pre", { class: "at-code at-plan", tabindex: "0" }, visible(plan) || "（空）"), main, fix);
+  if (term) el.append(term);
   return el;
 }
 
@@ -215,6 +341,7 @@ function idleCard(s) {
     "div",
     { class: "at-card at-idle" },
     head(s.project, s.sessionTitle || "新しい会話", s.since),
+    s.terminalId ? terminalLine(s) : null,
     data.access === "ok" ? h("button", { type: "button", class: "at-x", "aria-label": "一覧から消す", title: "一覧から消す（会話はそのまま残ります）", onclick: () => dismiss({ sessionId: s.sessionId }) }, "×") : null
   );
 }
@@ -269,9 +396,9 @@ function render() {
   const open = [...waits.filter((w) => w.answerable).map((w) => ({ at: w.requestedAt, w })), ...[...finished.values()].map((f) => ({ at: f.item.requestedAt, f, w: f.item }))].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const proj = (p) => JSON.stringify([p.path, p.label, p.registered, p.current]);
   const groups = [
-    ["attention-open", open.map(({ w, f }) => (f ? [w.requestId, `done:${f.text}`, () => doneCard(f)] : [w.requestId, `open:${w.inputHash}:${w.sessionTitle}:${proj(w.project)}`, () => waitCard(w)]))],
-    ["attention-terminal", waits.filter((w) => !w.answerable).map((w) => [w.requestId, `term:${w.connected}:${data.access}:${w.sessionTitle}:${proj(w.project)}`, () => waitCard(w)])],
-    ["attention-idle", data.idle.map((s) => [`idle:${s.sessionId}`, `${s.since}:${s.sessionTitle}:${data.access}:${proj(s.project)}`, () => idleCard(s)])],
+    ["attention-open", open.map(({ w, f }) => (f ? [w.requestId, `done:${f.text}`, () => doneCard(f)] : [w.requestId, `open:${w.inputHash}:${w.sessionTitle}:${w.terminalId}:${proj(w.project)}`, () => waitCard(w)]))],
+    ["attention-terminal", waits.filter((w) => !w.answerable).map((w) => [w.requestId, `term:${w.connected}:${data.access}:${w.sessionTitle}:${w.terminalId}:${proj(w.project)}`, () => waitCard(w)])],
+    ["attention-idle", data.idle.map((s) => [`idle:${s.sessionId}`, `${s.since}:${s.sessionTitle}:${data.access}:${s.terminalId}:${proj(s.project)}`, () => idleCard(s)])],
   ];
   const keep = new Set(groups.flatMap(([, entries]) => entries.map((e) => e[0])));
   for (const [key, card] of cards) {

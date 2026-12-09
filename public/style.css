@@ -3294,6 +3294,85 @@ button.tl-name:hover {
   padding-right: 36px;
 }
 
+/* questions and plans (design 19 §7) */
+.at-question {
+  margin: 8px 0 0;
+  padding: 4px 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  min-width: 0;
+}
+
+.at-question legend {
+  padding: 0 4px;
+  margin: 0;
+  color: var(--text);
+  font-weight: 700;
+}
+
+.at-choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  align-items: start;
+  padding: 4px 2px;
+  font-size: 13px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.at-choice input {
+  margin-top: 3px;
+}
+
+.at-choice-desc {
+  grid-column: 2;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.at-other {
+  align-items: center;
+}
+
+.at-other-input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--inset);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.at-form-msg {
+  min-height: 0;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #ffb4a1;
+}
+
+.at-form-msg:empty {
+  display: none;
+}
+
+.at-plan {
+  max-height: 360px;
+}
+
+.at-plan-reason {
+  resize: vertical;
+}
+
+.at-term {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .at-x {
   position: absolute;
   top: 4px;

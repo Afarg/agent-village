@@ -191,6 +191,12 @@ async function main() {
   const echoed = await waitFor(() => new RegExp(`\\n${marker}\\r?\\n`).test(plain()), 10000);
   check("typed command runs and its output streams back", echoed, echoed ? "" : `output so far (${out.length} chars): ${JSON.stringify(out.slice(-600))}`);
 
+  // design 19 §7: the hook reads this to tie a conversation to its tab.
+  const envVar = process.platform === "win32" ? "$env:AGENT_VILLAGE_TERMINAL_ID" : "$AGENT_VILLAGE_TERMINAL_ID";
+  conn.ws.send(JSON.stringify({ t: "in", d: `echo "TID:${envVar}"\r` }));
+  const hasId = await waitFor(() => new RegExp(`\nTID:${id}\r?\n`).test(plain()), 10000);
+  check("the terminal knows its own id (AGENT_VILLAGE_TERMINAL_ID)", hasId, hasId ? "" : JSON.stringify(plain().slice(-300)));
+
   let replay2 = "";
   const second = await wsOpen(id, good, (m) => {
     if (m.t === "replay") replay2 = m.d;

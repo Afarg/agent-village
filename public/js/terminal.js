@@ -508,6 +508,19 @@ async function refresh() {
   } catch (err) {
     toast(err.message);
   }
+  // Arrived from another project's 操作待ち list (attention.js): open that tab.
+  const want = new URLSearchParams(window.location.hash.slice(1)).get("terminal");
+  if (want) {
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    if (!focusTerminal(want)) toast("その会話の端末のタブは、もう閉じられています");
+  }
+}
+
+// The 操作待ち list opens the terminal a conversation runs in (design 19 §7).
+export function focusTerminal(id) {
+  if (!views.has(id)) return false;
+  showTab(id);
+  return true;
 }
 
 export async function initTerminal() {

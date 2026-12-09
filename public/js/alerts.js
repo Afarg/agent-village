@@ -51,7 +51,7 @@ function renderSummary() {
   const alerts = [
     ...waiting.map(
       (a) => `<button class="sum-alert kind-permission" type="button" data-agent-id="${escapeHtml(a.agentId)}"
-        title="${escapeHtml(a.pendingPermission.tool)} の実行許可を待っています（クリックで詳細）">
+        title="${a.pendingPermission.kind === "question" ? "質問への回答" : a.pendingPermission.kind === "plan" ? "計画の承認" : `${escapeHtml(a.pendingPermission.tool)} の実行許可`}を待っています（クリックで詳細）">
         🔒 ${escapeHtml(a.displayName)}・${escapeHtml(a.pendingPermission.tool)}
         <span class="sum-elapsed pp-elapsed" data-requested-at="${escapeHtml(a.pendingPermission.requestedAt)}">00:00</span></button>`
     ),

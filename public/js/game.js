@@ -82,6 +82,10 @@ const DUMMY_ALPHA = 0.45;
 // 応答なし？ (docs/design/13-room-groups-and-stale.md §2.2): faded + "Zzz".
 const STALE_ALPHA = 0.6;
 
+// A conversation's question or plan (design 19 §7) is not a permission to run something.
+const waitText = (pp) =>
+  pp.kind === "question" ? "❓ 質問への回答を待っています" : pp.kind === "plan" ? "📝 計画の承認を待っています" : `🔒 ${pp.tool} の実行許可を待っています`;
+
 // A main conversation (design 19 §6.3) wears the leader's mark.
 const nameLabel = (agent) => (agent.kind === "session" ? `★ ${agent.displayName}` : agent.displayName);
 
@@ -1017,7 +1021,7 @@ class VillageScene extends Phaser.Scene {
   }
 
   showPermissionBubble(entry, pendingPermission) {
-    this.showBubble(entry, `🔒 ${pendingPermission.tool} の実行許可を待っています`, {
+    this.showBubble(entry, waitText(pendingPermission), {
       persistent: true,
       borderColor: 0xe0a93a, // amber — docs/design/06-permission-wait-bubble.md §5.2 (5th bubble kind)
     });
