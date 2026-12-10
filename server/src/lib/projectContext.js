@@ -34,6 +34,19 @@ const SESSION_SHOW_MS = 12 * 3600 * 1000;
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const SESSION_PALETTE = palette.yellow || palette._default;
 
+// Subagents that come with Claude Code have no definition file (docs/design/21
+// §7.3). They are shown while they work, as temporary characters, in the room
+// their kind suggests (if this office has it; otherwise as for any agent).
+const BUILTIN_AGENTS = {
+  explore: { name: "Explore", room: "researcher", description: "Claude Code に最初から入っている、調べもの用のエージェント" },
+  plan: { name: "Plan", room: "planner", description: "Claude Code に最初から入っている、計画づくり用のエージェント" },
+  "general-purpose": { name: "general-purpose", room: null, description: "Claude Code に最初から入っている、汎用のエージェント" },
+  "claude-code-guide": { name: "claude-code-guide", room: "researcher", description: "Claude Code に最初から入っている、使い方の案内用のエージェント" },
+  "statusline-setup": { name: "statusline-setup", room: null, description: "Claude Code に最初から入っている、ステータス行の設定用のエージェント" },
+};
+// A temporary character is shown while its state is one of these (or it waits for an answer).
+const TEMP_SHOWN = new Set(["assigned", "working", "done", "error"]);
+
 // A project's id in URLs: never the path itself, and the same on every start.
 function projectId(root) {
   const key = path.resolve(root);
@@ -126,9 +139,41 @@ function createProjectContext(root, { assetBase }) {
     ctx.setAppearance(to, look);
   };
 
+  // Names of the project's agents: a sentence naming another agent is about
+  // that agent's work, not this one's (normalize.js).
+  const peerNames = () => Object.values(ctx.defs).flatMap((d) => [d.agentId, d.displayName]);
+
+  // A state file without a definition: a built-in subagent at work (or one
+  // whose definition was removed). Shown only while it works (§7.3).
+  ctx.tempDef = (agentId, computedRooms) => {
+    if (ctx.defs[agentId]) return null;
+    const st = ctx.states[agentId];
+    if (!st || !(TEMP_SHOWN.has(st.status) || st.pendingPermission)) return null;
+    const b = BUILTIN_AGENTS[agentId];
+    const roomOk = b && b.room && computedRooms.rooms.some((r) => r.id === b.room);
+    return {
+      agentId,
+      displayName: b ? b.name : agentId,
+      description: b ? b.description : "定義ファイル（.claude/agents/）のないエージェント",
+      model: null,
+      color: null,
+      room: roomOk ? b.room : null,
+      tools: null,
+      sourceFile: null,
+      temporary: b ? "builtin" : "nodef",
+    };
+  };
+  ctx.tempDefs = (computedRooms) => Object.keys(ctx.states).map((id) => ctx.tempDef(id, computedRooms)).filter(Boolean);
+
   ctx.buildCharacter = (def, computedRooms) => {
     const look = ctx.appearance.agents[def.agentId];
-    const character = { ...buildAgentCharacter(withLook(def, look, computedRooms), ctx.states[def.agentId], computedRooms), look: lookOf(look), defRoom: def.room || null, defColor: def.color || null };
+    const character = {
+      ...buildAgentCharacter(withLook(def, look, computedRooms), ctx.states[def.agentId], computedRooms, peerNames()),
+      look: lookOf(look),
+      defRoom: def.room || null,
+      defColor: def.color || null,
+      ...(def.temporary ? { kind: "temporary", temporary: def.temporary } : {}),
+    };
     const sprite = ctx.characterSprite(def.agentId);
     const anim = ctx.characterAnimation(def.agentId);
     // docs/design/07 §2: animation takes priority on the client; spriteUrl stays for older clients.
@@ -155,8 +200,9 @@ function createProjectContext(root, { assetBase }) {
     return sessions.map((s) => {
       const look = s.look && typeof s.look === "object" ? s.look : {};
       const pal = (look.color && palette[look.color]) || SESSION_PALETTE;
-      // At work: the chosen room, else the free desk (§6.3).
-      const room = roomExists(computed, look.room) && look.room !== computed.breakRoom.id ? computed.rooms.find((r) => r.id === look.room) : null;
+      // At work: the chosen room, else the free room (§6.3, design 21 §7). A
+      // conversation there is not "unassigned": it is the user's own seat.
+      const room = (roomExists(computed, look.room) && look.room !== computed.breakRoom.id ? computed.rooms.find((r) => r.id === look.room) : null) || computed.freeRoom;
       if (!sessionLetters.has(s.sessionId)) sessionLetters.set(s.sessionId, sessionLetters.size);
       const n = sessionLetters.get(s.sessionId);
       const wait = waits.filter((w) => w.sessionId === s.sessionId).sort((a, b) => String(a.requestedAt).localeCompare(String(b.requestedAt)))[0];
@@ -174,6 +220,7 @@ function createProjectContext(root, { assetBase }) {
         roomId: room ? room.id : "generic",
         roomLabel: room ? room.label : computed.genericDesk.label,
         deskSpot: room ? room.deskSpot : computed.genericDesk.deskSpot,
+        unassigned: false,
         paletteMain: pal.main,
         paletteShade: pal.shade,
         // The name is not here: it reaches token-checked pages only (attention titles).
@@ -208,7 +255,9 @@ function createProjectContext(root, { assetBase }) {
     const computed = ctx.rooms.getComputed();
     const sessions = sessionCharacters();
     sessionSent = new Map(sessions.map((c) => [c.agentId, JSON.stringify(c)]));
-    return [...Object.values(ctx.defs).map((def) => ctx.buildCharacter(def, computed)), ...sessions];
+    const temps = ctx.tempDefs(computed);
+    for (const def of temps) tempShown.add(def.agentId);
+    return [...Object.values(ctx.defs).map((def) => ctx.buildCharacter(def, computed)), ...temps.map((def) => ctx.buildCharacter(def, computed)), ...sessions];
   };
 
   ctx.roomsWithAssets = (layout = "square") => {
@@ -224,6 +273,7 @@ function createProjectContext(root, { assetBase }) {
       breakRoom: withTile(computed.breakRoom),
       rooms: computed.rooms.map(withTile),
       genericDesk: computed.genericDesk,
+      freeRoomId: computed.freeRoom ? computed.freeRoom.id : null,
       constraints: {
         characterSprite: CHARACTER_SPRITE,
         roomTile: { ...ROOM_TILE, recommended: ROOM_TILE_RECOMMENDED[computed.layout], recommendedByLayout: ROOM_TILE_RECOMMENDED },
@@ -246,9 +296,22 @@ function createProjectContext(root, { assetBase }) {
     const message = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
     for (const res of ctx.clients) res.write(message);
   };
+  // A temporary character (no definition) comes and goes with its state:
+  // pages get it as added while it works and as removed after (§7.3).
+  const tempShown = new Set();
   ctx.broadcast = (kind, agentId, change) => {
-    const character = ctx.defs[agentId] ? ctx.buildCharacter(ctx.defs[agentId], ctx.rooms.getComputed()) : null;
-    ctx.sendEvent("agent-change", { kind, agentId, change, payload: character });
+    const computed = ctx.rooms.getComputed();
+    if (ctx.defs[agentId]) {
+      tempShown.delete(agentId);
+      return ctx.sendEvent("agent-change", { kind, agentId, change, payload: ctx.buildCharacter(ctx.defs[agentId], computed) });
+    }
+    const temp = ctx.tempDef(agentId, computed);
+    if (temp) {
+      tempShown.add(agentId);
+      return ctx.sendEvent("agent-change", { kind, agentId, change, payload: ctx.buildCharacter(temp, computed) });
+    }
+    if (tempShown.delete(agentId) || kind === "definition") return ctx.sendEvent("agent-change", { kind: "definition", agentId, change: "removed", payload: null });
+    ctx.sendEvent("agent-change", { kind, agentId, change, payload: null });
   };
   ctx.broadcastServerStatus = (status) => ctx.sendEvent("server-status", { status, serverTime: new Date().toISOString() });
   ctx.broadcastAssetChange = (assetKind, id) => ctx.sendEvent("asset-change", { assetKind, id });
@@ -332,9 +395,26 @@ function createProjectContext(root, { assetBase }) {
       if (JSON.stringify(next) === JSON.stringify(ctx.appearance)) return; // our own write
       ctx.appearance = next;
       for (const id of Object.keys(ctx.defs)) ctx.broadcast("definition", id, "updated");
+      for (const def of ctx.tempDefs(ctx.rooms.getComputed())) ctx.broadcast("state", def.agentId, "updated");
     } else if (kind === "report-log") {
       // Append-only history: only the newly appended lines are read.
       for (const entry of ctx.reports.ingestFile(filePath)) ctx.sendEvent("report-added", { agentId: entry.agentId, entry });
+    }
+  }
+
+  // The free room replaced the untouched documentation room (design 21 §7.2):
+  // its whole-room images, if any, move with the cell.
+  function moveRoomImages({ replaced, freeId }) {
+    if (!replaced) return;
+    for (const layout of ["square", "wide"]) {
+      const dir = ctx.roomTileDir(layout);
+      const from = path.join(dir, `${replaced}.png`);
+      const to = path.join(dir, `${freeId}.png`);
+      try {
+        if (fs.existsSync(from) && !fs.existsSync(to)) fs.renameSync(from, to);
+      } catch (err) {
+        console.warn(`[rooms] could not move ${from}: ${err.message}`);
+      }
     }
   }
 
@@ -347,7 +427,7 @@ function createProjectContext(root, { assetBase }) {
     fs.mkdirSync(path.dirname(p.roomsFile), { recursive: true });
     ctx.roomsFileWasCreated = !fs.existsSync(p.roomsFile);
     if (ctx.roomsFileWasCreated) fs.copyFileSync(ROOMS_TEMPLATE_FILE, p.roomsFile);
-    ctx.rooms.init(p.roomsFile);
+    ctx.rooms.init(p.roomsFile, { migrated: moveRoomImages });
     ctx.reports.loadAll(p.logsDir);
     ctx.defs = readAllAgentDefs(p.defDir);
     ctx.states = readAllStates(p.stateDir);

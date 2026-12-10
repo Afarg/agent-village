@@ -6,9 +6,6 @@
     "id": "break",
     "label": "休憩所"
   },
-  "genericDesk": {
-    "label": "フリーデスク"
-  },
   "rooms": [
     {
       "id": "reviewer",
@@ -17,7 +14,8 @@
         "review",
         "audit",
         "critique",
-        "レビュー"
+        "レビュー",
+        "点検"
       ]
     },
     {
@@ -28,7 +26,8 @@
         "qa",
         "verify",
         "e2e",
-        "テスト"
+        "テスト",
+        "検証"
       ]
     },
     {
@@ -40,7 +39,8 @@
         "fix",
         "refactor",
         "build",
-        "実装"
+        "実装",
+        "修正"
       ]
     },
     {
@@ -51,7 +51,8 @@
         "explore",
         "search",
         "investigate",
-        "調査"
+        "調査",
+        "調べ"
       ]
     },
     {
@@ -66,14 +67,9 @@
       ]
     },
     {
-      "id": "documenter",
-      "label": "ドキュメント部屋",
-      "keywords": [
-        "doc",
-        "write",
-        "readme",
-        "文書"
-      ]
+      "id": "free",
+      "label": "フリー部屋",
+      "kind": "free"
     },
     {
       "id": "planner",
@@ -83,7 +79,9 @@
         "architect",
         "pm",
         "orchestrat",
-        "設計"
+        "設計",
+        "企画",
+        "計画"
       ]
     },
     {

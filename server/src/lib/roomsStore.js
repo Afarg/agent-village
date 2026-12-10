@@ -4,6 +4,51 @@ const { slugify } = require("./agentDefs");
 
 const LAYOUT_CFG = { columns: 3 }; // cell size is fixed by layout.js (docs/design/09 §3.2)
 
+// The free room (docs/design/21 §7): where agents work whose room could not be
+// decided. Like the break room it always exists and cannot be deleted; unlike
+// it, it is an ordinary cell of the grid, kept in `rooms` with kind "free" so
+// its place in the order can be the user's.
+const FREE_KIND = "free";
+const FREE_LABEL = "フリー部屋";
+const OLD_FREE_LABEL = "フリーデスク"; // the old genericDesk's default name
+// The documentation room of the old default, untouched: replaced in place.
+const OLD_DOC = { id: "documenter", label: "ドキュメント部屋", keywords: ["doc", "write", "readme", "文書"] };
+
+const isFree = (room) => !!room && room.kind === FREE_KIND;
+
+// Brings a rooms.json from before the free room up to date. Returns what was
+// done (null = nothing), so the caller can move the old room's images too.
+function ensureFreeRoom(raw) {
+  if (!Array.isArray(raw.rooms)) raw.rooms = [];
+  const frees = raw.rooms.filter(isFree);
+  if (frees.length === 1 && !("genericDesk" in raw) && !("keywords" in frees[0])) return null;
+  if (frees.length) {
+    // More than one (hand edit): the first stays, the others become ordinary rooms.
+    for (const r of frees.slice(1)) delete r.kind;
+    delete frees[0].keywords; // nothing is matched to the free room
+    delete raw.genericDesk;
+    return { changed: true, replaced: null, freeId: frees[0].id };
+  }
+  const oldLabel = raw.genericDesk && typeof raw.genericDesk.label === "string" ? raw.genericDesk.label.trim() : "";
+  const label = oldLabel && oldLabel !== OLD_FREE_LABEL ? oldLabel : FREE_LABEL;
+  delete raw.genericDesk;
+  const taken = new Set([raw.breakRoom && raw.breakRoom.id, ...raw.rooms.map((r) => r.id)]);
+  let id = "free";
+  for (let n = 2; taken.has(id); n++) id = `free-${n}`;
+  const doc = raw.rooms.findIndex(
+    (r) => r.id === OLD_DOC.id && r.label === OLD_DOC.label && JSON.stringify(r.keywords || []) === JSON.stringify(OLD_DOC.keywords)
+  );
+  const free = { id, label, kind: FREE_KIND };
+  if (doc >= 0) {
+    // Same cell, same furniture choices: only the role changes.
+    if (raw.rooms[doc].decor) free.decor = raw.rooms[doc].decor;
+    raw.rooms[doc] = free;
+    return { changed: true, replaced: OLD_DOC.id, freeId: id };
+  }
+  raw.rooms.push(free);
+  return { changed: true, replaced: null, freeId: id };
+}
+
 // One store per project (docs/design/19 §6.1): create() gives a fresh one.
 function create() {
   // Set by init() at server startup — see docs/design/04-multi-project-integration.md §4.
@@ -12,14 +57,24 @@ function create() {
   // resolved path in module state rather than threading it through every function.
   let ROOMS_FILE = null;
   let raw = null;
+  let onMigrate = null; // (result) => void, set by the project (moves room images)
 
-  function init(roomsFilePath) {
+  function init(roomsFilePath, { migrated } = {}) {
     ROOMS_FILE = roomsFilePath;
+    onMigrate = migrated || null;
     return load();
+  }
+
+  function migrate() {
+    const result = ensureFreeRoom(raw);
+    if (!result) return;
+    persist();
+    if (onMigrate) onMigrate(result);
   }
 
   function load() {
     raw = JSON.parse(fs.readFileSync(ROOMS_FILE, "utf8"));
+    migrate();
     return raw;
   }
 
@@ -43,6 +98,7 @@ function create() {
     }
     if (JSON.stringify(parsed) === JSON.stringify(raw)) return "unchanged";
     raw = parsed;
+    migrate(); // a hand edit cannot remove the free room
     return "reloaded";
   }
 
@@ -52,7 +108,7 @@ function create() {
 
   // layout: "square" (mobile, default) | "wide" (desktop) — docs/design/14-desktop-layout.md
   function getComputed(layout = "square") {
-    return computeLayout(raw.rooms, raw.breakRoom, raw.genericDesk, raw.layout || LAYOUT_CFG, layout);
+    return computeLayout(raw.rooms, raw.breakRoom, raw.layout || LAYOUT_CFG, layout);
   }
 
   function roomIdSlug(label) {
@@ -84,7 +140,7 @@ function create() {
   }
 
   function deleteRoom(roomId) {
-    if (roomId === raw.breakRoom.id) return false;
+    if (roomId === raw.breakRoom.id || isFree(raw.rooms.find((r) => r.id === roomId))) return false;
     const before = raw.rooms.length;
     raw.rooms = raw.rooms.filter((r) => r.id !== roomId);
     if (raw.rooms.length === before) return false;
@@ -155,7 +211,17 @@ function create() {
     return new Set([raw.breakRoom.id, ...raw.rooms.map((r) => r.id)]);
   }
 
-  return { init, load, getRaw, getComputed, reloadIfChanged, renameRoom, addRoom, deleteRoom, findRoom, setRoomDecor, resetRoomDecor, clearPartReferences, allRoomIds };
+  function freeRoomId() {
+    const free = raw.rooms.find(isFree);
+    return free ? free.id : null;
+  }
+
+  // Rooms that can neither be deleted nor matched by keywords.
+  function isFixedRoom(roomId) {
+    return roomId === raw.breakRoom.id || roomId === freeRoomId();
+  }
+
+  return { init, load, freeRoomId, isFixedRoom, getRaw, getComputed, reloadIfChanged, renameRoom, addRoom, deleteRoom, findRoom, setRoomDecor, resetRoomDecor, clearPartReferences, allRoomIds };
 }
 
-module.exports = { create };
+module.exports = { create, ensureFreeRoom, FREE_KIND };

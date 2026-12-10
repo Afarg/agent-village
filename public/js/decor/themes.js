@@ -50,7 +50,12 @@ const ROOM_THEMES = {
     wall: b("wall", "oak-wainscot"),
     slots: { wall1: b("wallDecor", "framed-art"), wall2: b("wallDecor", "window-city"), wall3: b("wallDecor", "framed-art"), desk: b("desk", "white-laptop"), chair: b("chair", "navy"), side1: b("sideDecor", "plant-tall"), side2: b("sideDecor", "plant-tall") },
   },
+  // Kept for projects that still have (or add back) a documentation room.
   documenter: {
+    slots: { wall1: b("wallDecor", "book-shelf"), wall2: b("wallDecor", "clock"), wall3: b("wallDecor", "notice-board"), side1: b("sideDecor", "file-cabinet"), side2: b("sideDecor", "bookshelf") },
+  },
+  // The free room (design 21 §7) took the documentation room's cell and furniture.
+  free: {
     slots: { wall1: b("wallDecor", "book-shelf"), wall2: b("wallDecor", "clock"), wall3: b("wallDecor", "notice-board"), side1: b("sideDecor", "file-cabinet"), side2: b("sideDecor", "bookshelf") },
   },
   planner: {
@@ -76,6 +81,6 @@ function merge(base, over) {
 
 // Final decor for a room: office base <- per-room theme <- the room's own saved decor.
 export function resolveDecor(room) {
-  const theme = merge(OFFICE_BASE, ROOM_THEMES[room.id]);
+  const theme = merge(OFFICE_BASE, ROOM_THEMES[room.kind === "free" ? "free" : room.id]);
   return merge(theme, room.decor);
 }

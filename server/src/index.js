@@ -221,7 +221,9 @@ api.get("/looks", (req, res) => res.json({ colors: LOOK_COLORS, nameMax: LOOK_NA
 api.put("/agents/:agentId/look", (req, res) => {
   if (!sameOriginJson(req)) return res.status(403).json({ error: "このダッシュボードの画面からのみ変更できます" });
   const { agentId } = req.params;
-  if (!req.ctx.defs[agentId]) return res.status(404).json({ error: `未知のエージェントです: ${agentId}` });
+  // A temporary character (built-in subagent at work) can be given a room
+  // too: kept for the next time it works (design 21 §7.3).
+  if (!req.ctx.defs[agentId] && !req.ctx.tempDef(agentId, req.ctx.rooms.getComputed())) return res.status(404).json({ error: `未知のエージェントです: ${agentId}` });
   const { patch, error } = lookPatch(req.ctx, req.body || {});
   if (error) return res.status(400).json({ error });
   try {
@@ -230,7 +232,8 @@ api.put("/agents/:agentId/look", (req, res) => {
     return res.status(500).json({ error: `保存できませんでした: ${err.message}` });
   }
   req.ctx.broadcast("definition", agentId, "updated");
-  res.json({ ok: true, character: req.ctx.buildCharacter(req.ctx.defs[agentId], req.ctx.rooms.getComputed()) });
+  const computed = req.ctx.rooms.getComputed();
+  res.json({ ok: true, character: req.ctx.buildCharacter(req.ctx.defs[agentId] || req.ctx.tempDef(agentId, computed), computed) });
 });
 
 // A main conversation's name, color and room (§6.3, §7.2). Stored in its record
@@ -631,6 +634,9 @@ api.delete("/rooms/:roomId", (req, res) => {
   const { roomId } = req.params;
   if (roomId === req.ctx.rooms.getRaw().breakRoom.id) {
     return res.status(400).json({ error: "休憩所は削除できません" });
+  }
+  if (roomId === req.ctx.rooms.freeRoomId()) {
+    return res.status(400).json({ error: "フリー部屋は削除できません（部屋が決まっていないエージェントが働く部屋です）" });
   }
   const ok = req.ctx.rooms.deleteRoom(roomId);
   if (!ok) return res.status(404).json({ error: `未知の部屋です: ${roomId}` });

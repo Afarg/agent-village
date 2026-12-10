@@ -2246,6 +2246,21 @@ select optgroup {
 .rg-wait { color: var(--permission); font-weight: 600; }
 .rg-error { color: var(--danger); font-weight: 600; }
 .rg-stale { color: var(--text-muted); }
+.rg-unassigned { color: var(--permission); }
+
+/* ---- 部屋が決まっていない (docs/design/21 §7.4) ---- */
+.unassigned-help {
+  margin: 4px 0 12px;
+  padding: 8px 10px;
+  border: 1px dashed var(--permission);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.unassigned-help p { margin: 4px 0; }
+.unassigned-help .ua-title { font-weight: 600; color: var(--wood-100); }
+.unassigned-help code { font-family: Consolas, "Courier New", monospace; font-size: 11px; }
+button.sum-unassigned { border: 0; font: inherit; cursor: pointer; }
 
 /* ---- 応答なし？ (docs/design/13 §2.2) ---- */
 .status-stale {

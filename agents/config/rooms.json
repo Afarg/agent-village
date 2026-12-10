@@ -6,9 +6,6 @@
     "id": "break",
     "label": "休憩所"
   },
-  "genericDesk": {
-    "label": "フリーデスク"
-  },
   "rooms": [
     {
       "id": "reviewer",
@@ -66,14 +63,9 @@
       ]
     },
     {
-      "id": "documenter",
-      "label": "ドキュメント部屋",
-      "keywords": [
-        "doc",
-        "write",
-        "readme",
-        "文書"
-      ]
+      "id": "free",
+      "label": "フリー部屋",
+      "kind": "free"
     },
     {
       "id": "planner",

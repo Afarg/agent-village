@@ -1045,9 +1045,11 @@ class VillageScene extends Phaser.Scene {
       this.showEmote(entry, "!");
       this.time.delayedCall(650, () => {
         if (!current()) return;
-        if (entry.roomId !== nextAgent.roomId || entry.moveTween) {
-          this.walkTo(entry, this.roomTargetFor(nextAgent), () => {
-            entry.roomId = nextAgent.roomId;
+        // The room may have been chosen during the emote: walk to the latest one.
+        const latest = store.getAgent(nextAgent.agentId) || nextAgent;
+        if (entry.roomId !== latest.roomId || entry.moveTween) {
+          this.walkTo(entry, this.roomTargetFor(latest), () => {
+            entry.roomId = latest.roomId;
             this.setWorkingAnim(entry, status === "working");
           });
         } else {
@@ -1111,8 +1113,10 @@ class VillageScene extends Phaser.Scene {
 
     if (!prevAgent || prevAgent.status !== nextAgent.status) {
       this.handleStatusChange(entry, prevAgent?.status, nextAgent);
-    } else if (prevAgent.roomId !== nextAgent.roomId && (nextAgent.status === "working" || nextAgent.status === "assigned") && entry.roomId !== "break") {
-      // Work room chosen on the dashboard (design 19 §7.2): walk over to it.
+    } else if (prevAgent.roomId !== nextAgent.roomId && (nextAgent.status === "working" || nextAgent.status === "assigned") && (entry.roomId !== "break" || entry.moveTween)) {
+      // Work room chosen on the dashboard (design 19 §7.2): walk over to it —
+      // also when it is still on its way from the break room (design 21: the
+      // free room is its own cell now, so that walk is long enough to matter).
       const status = nextAgent.status;
       this.walkTo(entry, this.roomTargetFor(nextAgent), () => {
         entry.roomId = nextAgent.roomId;

@@ -187,8 +187,11 @@ function groupHeadHtml(g, open) {
       unreadError ||= c.error > 0;
     }
   }
+  // Agents in the free room because no room could be decided (design 21 §7.4).
+  const unassigned = g.agents.filter((a) => a.unassigned).length;
   const attention = waiting || errors || unread;
   const marks = [
+    unassigned ? `<span class="rg-mark rg-unassigned" title="部屋が決まっていないので、フリー部屋で働いています。エージェントを選んで部屋を決めてください">部屋未設定 ${unassigned}</span>` : "",
     busy ? `<span class="rg-mark rg-busy" title="作業中の人数">作業中 ${busy}</span>` : "",
     waiting ? `<span class="rg-mark rg-wait" title="許可を待っている人数">🔒${waiting}</span>` : "",
     errors ? `<span class="rg-mark rg-error" title="エラーの人数">⚠${errors}</span>` : "",
@@ -327,14 +330,14 @@ function lookRoomHtml(currentId, autoLabel) {
 
 function agentLookHtml(agent) {
   const look = agent.look || {};
-  const auto = agent.defRoom ? "定義ファイルの部屋（room:）" : "自動（名前と説明のキーワードで決まる）";
+  const auto = agent.kind === "temporary" ? "自動（エージェントの種類で決まる）" : agent.defRoom ? "定義ファイルの部屋（room:）" : "自動（名前と説明のキーワードで決まる）";
   return `
     <div class="look-editor" data-look-for="agent">
       <div class="at-label">服の色</div>
       ${lookColorHtml(agent, look.color, agent.defColor ? "定義ファイルの色に戻す" : "自動の色に戻す")}
       <div class="at-label">働く部屋</div>
       ${lookRoomHtml(look.room, auto)}
-      <div class="appearance-notes">ここで選んだものが、定義ファイル（.claude/agents/）の指定より優先されます。定義ファイルは書き換えません。選んだ部屋を削除すると、元の決め方に戻ります。</div>
+      <div class="appearance-notes">ここで選んだものが、定義ファイル（.claude/agents/）の指定より優先されます。定義ファイルは書き換えません。選んだ部屋を削除すると、元の決め方に戻ります。部屋を決められないエージェントは、フリー部屋で働きます。</div>
       <div class="look-msg" role="status"></div>
     </div>`;
 }
@@ -795,9 +798,50 @@ function sessionDetailHtml(agent) {
       <div class="at-label">服の色</div>
       ${lookColorHtml(agent, look.color, "標準の色に戻す")}
       <div class="at-label">作業する部屋</div>
-      ${lookRoomHtml(look.room, "フリーデスク")}
+      ${lookRoomHtml(look.room, "フリー部屋")}
       <div class="look-msg" role="status"></div>
     </div>`;
+}
+
+// docs/design/21 §7.4: an agent in the free room because no room could be
+// decided. The room is chosen right here; the same choice as 働く部屋 below.
+function unassignedHtml(agent) {
+  if (!agent.unassigned) return "";
+  const why = agent.missingRoom
+    ? `定義ファイルの <code>room: ${escapeHtml(agent.missingRoom)}</code> の部屋が、この事務所にありません。`
+    : "名前と説明から、働く部屋を決められませんでした。";
+  const rooms = ((store.rooms && store.rooms.rooms) || []).filter((r) => r.kind !== "free");
+  return `<section class="unassigned-help" id="unassigned-help">
+    <div class="ua-title">📍 部屋が決まっていません</div>
+    <p>${why}そのため<b>フリー部屋</b>で働いています。働く部屋を選んでください。</p>
+    <div class="row"><select id="ua-room" aria-label="働く部屋を選ぶ"><option value="">部屋を選ぶ…</option>${rooms.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.label)}</option>`).join("")}</select></div>
+    <p class="hint">選んだ部屋はダッシュボードに保存され、定義ファイルは書き換えません。定義ファイルに <code>room: 部屋のID</code> と書いて決めることもできます。</p>
+    <div id="ua-msg" role="status"></div>
+  </section>`;
+}
+
+function attachUnassignedHandlers(agent) {
+  const sel = document.getElementById("ua-room");
+  if (!sel) return;
+  sel.addEventListener("change", async () => {
+    if (!sel.value) return;
+    const msg = document.getElementById("ua-msg");
+    sel.disabled = true;
+    try {
+      await putJson(`/api/agents/${encodeURIComponent(agent.agentId)}/look`, { room: sel.value });
+    } catch (err) {
+      sel.disabled = false;
+      if (msg) msg.innerHTML = `<div class="appearance-error">${escapeHtml(err.message)}</div>`;
+    }
+  });
+}
+
+// A subagent without a definition file (Claude Code's own Explore, Plan, …):
+// shown while it works; only its color and room can be set (design 21 §7.3).
+function temporaryDetailHtml(agent) {
+  return `<p class="hint">${agent.temporary === "builtin" ? "Claude Code に最初から入っているエージェントです。" : "定義ファイル（.claude/agents/）のないエージェントです。"}作業している間だけ表示されます。名前と画像は変えられません。</p>
+    <h4>服の色と働く部屋</h4>
+    ${agentLookHtml(agent)}`;
 }
 
 function renderAgentDetail() {
@@ -828,12 +872,13 @@ function renderAgentDetail() {
       ${agent.model ? ` ・ ${escapeHtml(agent.model)} ${"★".repeat(agent.modelStars || 0)}` : ""}
     </div>
     ${isStale(agent) ? staleHelpHtml(agent) : ""}
+    ${unassignedHtml(agent)}
     <div class="description">${escapeHtml(agent.description || "(説明なし)")}</div>
     ${toolsHtml ? `<div class="tools">${toolsHtml}</div>` : ""}
     ${agent.task ? `<div class="meta">現在のタスク: ${escapeHtml(agent.task.title)}</div>` : ""}
     ${agent.pendingPermission ? `<div class="meta">🔒 権限待ち: ${escapeHtml(agent.pendingPermission.tool)}</div>` : ""}
 
-    ${agent.kind === "session" ? sessionDetailHtml(agent) : `<h4 class="ctx-title">報告（作業ごと）
+    ${agent.kind === "session" ? sessionDetailHtml(agent) : agent.kind === "temporary" ? temporaryDetailHtml(agent) : `<h4 class="ctx-title">報告（作業ごと）
       <button type="button" class="ctx-jump" data-jump="list" data-agent-id="${escapeHtml(agent.agentId)}" title="このエージェントの報告をレポート画面で見る">一覧 ↗</button>
       <button type="button" class="ctx-jump" data-jump="timeline" data-agent-id="${escapeHtml(agent.agentId)}" title="このエージェントの作業をタイムラインで見る">タイムライン ↗</button>
     </h4>
@@ -868,6 +913,13 @@ function renderAgentDetail() {
     panel.scrollTop = scrollTop;
     return;
   }
+  attachUnassignedHandlers(agent);
+  if (agent.kind === "temporary") {
+    attachLookHandlers(`/api/agents/${encodeURIComponent(agent.agentId)}/look`);
+    if (isStale(agent)) attachStaleHelpHandlers(agent);
+    panel.scrollTop = scrollTop;
+    return;
+  }
   panel.querySelector(".agent-edit").addEventListener("toggle", (e) => {
     agentEditOpen = e.target.open;
   });
@@ -886,7 +938,7 @@ function allRooms() {
   if (!store.rooms) return [];
   return [
     { id: store.rooms.breakRoom.id, label: store.rooms.breakRoom.label, tileUrl: store.rooms.breakRoom.tileUrl, tileUrls: store.rooms.breakRoom.tileUrls, isBreak: true },
-    ...store.rooms.rooms.map((r) => ({ id: r.id, label: r.label, tileUrl: r.tileUrl, tileUrls: r.tileUrls, keywords: r.keywords, isBreak: false })),
+    ...store.rooms.rooms.map((r) => ({ id: r.id, label: r.label, tileUrl: r.tileUrl, tileUrls: r.tileUrls, keywords: r.keywords, isBreak: false, isFree: r.kind === "free" })),
   ];
 }
 
@@ -963,6 +1015,9 @@ function roomDeleteHtml(room) {
   if (room.isBreak) {
     return `<div class="appearance-notes">休憩所は削除できません。</div>`;
   }
+  if (room.isFree) {
+    return `<div class="appearance-notes">フリー部屋は削除できません。部屋が決まっていないエージェントが働く部屋です。</div>`;
+  }
   return `
     <div class="row">
       <button class="btn btn-danger" id="room-delete-btn" type="button">この部屋を削除</button>
@@ -981,7 +1036,7 @@ function attachRoomDeleteHandlers(roomId) {
     if (!confirming) {
       confirming = true;
       btn.textContent = "本当に削除しますか？（もう一度押すと削除）";
-      msg.innerHTML = `<div class="appearance-error">この部屋にいるエージェントは、次に条件に合う部屋かフリーデスクへ自動的に移動します。</div>`;
+      msg.innerHTML = `<div class="appearance-error">この部屋にいるエージェントは、次に条件に合う部屋か、フリー部屋へ自動的に移動します。</div>`;
       return;
     }
     btn.disabled = true;
@@ -1296,9 +1351,11 @@ function renderRoomDetail() {
   }
 
   panel.classList.remove("empty");
-  const keywordsHtml = room.keywords?.length
-    ? `<div class="meta">判定キーワード: ${room.keywords.map((k) => escapeHtml(k)).join(", ")}</div>`
-    : "";
+  const keywordsHtml = room.isFree
+    ? `<div class="meta">部屋が決まっていないエージェントが働く部屋です。ここにエージェントがいるときは、そのエージェントの働く部屋を決めてください（エージェントの詳細で選べます）。メインの会話（★）も、部屋を選ばない間はここで作業します。</div>`
+    : room.keywords?.length
+      ? `<div class="meta">判定キーワード: ${room.keywords.map((k) => escapeHtml(k)).join(", ")}</div>`
+      : "";
 
   const scrollTop = panel.scrollTop;
   panel.innerHTML = `

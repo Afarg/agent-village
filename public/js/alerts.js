@@ -75,13 +75,19 @@ function renderSummary() {
     counts.splice(1, 0, `<button type="button" class="sum-count sum-stale" data-agent-id="${escapeHtml(stale[0].agentId)}" title="作業中のまま長く更新がありません（${stale.map((a) => escapeHtml(a.displayName)).join("・")}）。クリックで対応のしかたを表示"><span class="status-dot status-stale"></span>応答なし？ <b>${stale.length}</b></button>`);
   }
 
+  // Agents working in the free room because no room was decided (design 21 §7.4).
+  const unassigned = agents.filter((a) => a.unassigned);
+  if (unassigned.length) {
+    counts.push(`<button type="button" class="sum-count sum-unassigned" data-agent-id="${escapeHtml(unassigned[0].agentId)}" title="部屋が決まっていないので、フリー部屋で働いています（${unassigned.map((a) => escapeHtml(a.displayName)).join("・")}）。クリックで部屋を選ぶ">📍 部屋未設定 <b>${unassigned.length}</b></button>`);
+  }
+
   el.innerHTML = [
     ...alerts,
     alerts.length ? "" : `<span class="sum-quiet">対応が必要なものはありません</span>`,
     ...counts,
   ].join("");
 
-  for (const btn of el.querySelectorAll(".sum-alert, .sum-stale")) {
+  for (const btn of el.querySelectorAll(".sum-alert, .sum-stale, .sum-unassigned")) {
     btn.addEventListener("click", () => focusAgent(btn.dataset.agentId));
   }
 
