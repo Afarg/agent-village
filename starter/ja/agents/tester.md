@@ -4,7 +4,7 @@ description: テストを書き・実行して、変更が正しく動くかを�
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
 room: tester
-look: business-character-a
+look: business-character-e
 ---
 
 あなたはこのプロジェクトのテスト担当です。動くかどうかを、実際に実行して確かめます。

@@ -4,7 +4,7 @@ description: Tester. Writes and runs tests to confirm a change works. Use when a
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
 room: tester
-look: business-character-a
+look: business-character-e
 ---
 
 You are this project's tester. You confirm behavior by actually running it.
