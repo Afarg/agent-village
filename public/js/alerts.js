@@ -81,13 +81,19 @@ function renderSummary() {
     counts.push(`<button type="button" class="sum-count sum-unassigned" data-agent-id="${escapeHtml(unassigned[0].agentId)}" title="部屋が決まっていないので、フリー部屋で働いています（${unassigned.map((a) => escapeHtml(a.displayName)).join("・")}）。クリックで部屋を選ぶ">📍 部屋未設定 <b>${unassigned.length}</b></button>`);
   }
 
+  // Rooms decided from the description only: the user should check them (§8.3).
+  const review = agents.filter((a) => a.roomCheck === "review");
+  if (review.length) {
+    counts.push(`<button type="button" class="sum-count sum-review" data-agent-id="${escapeHtml(review[0].agentId)}" title="説明文から部屋を決めました。合っているか確かめてください（${review.map((a) => `${escapeHtml(a.displayName)}→${escapeHtml(a.roomLabel)}`).join("・")}）。クリックで確認する">🔍 要確認 <b>${review.length}</b></button>`);
+  }
+
   el.innerHTML = [
     ...alerts,
     alerts.length ? "" : `<span class="sum-quiet">対応が必要なものはありません</span>`,
     ...counts,
   ].join("");
 
-  for (const btn of el.querySelectorAll(".sum-alert, .sum-stale, .sum-unassigned")) {
+  for (const btn of el.querySelectorAll(".sum-alert, .sum-stale, .sum-unassigned, .sum-review")) {
     btn.addEventListener("click", () => focusAgent(btn.dataset.agentId));
   }
 

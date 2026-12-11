@@ -7,7 +7,7 @@ const path = require("path");
 // gray-matter) chokes on that. Instead we do the same thing Claude Code
 // itself effectively does: split the frontmatter into top-level `key:`
 // lines and let each value run until the next recognized key.
-const KNOWN_KEYS = ["name", "description", "model", "color", "room", "tools"];
+const KNOWN_KEYS = ["name", "description", "model", "color", "room", "look", "tools"];
 const KEY_LINE = new RegExp(`^(${KNOWN_KEYS.join("|")}):\\s?(.*)$`);
 
 function slugify(name) {
@@ -73,6 +73,8 @@ function readAgentDef(filePath) {
     color: fm.color ? String(fm.color) : undefined,
     tools: Array.isArray(fm.tools) ? fm.tools : undefined,
     room: fm.room ? String(fm.room) : undefined,
+    // A character bundled with the app (starter/characters/<id>), design 21 §10.
+    look: fm.look ? String(fm.look).trim() : undefined,
     sourceFile: path.basename(filePath),
   };
 }

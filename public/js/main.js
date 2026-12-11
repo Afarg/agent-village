@@ -11,6 +11,7 @@ import { initUnread } from "./unread.js";
 import { initLayoutControls } from "./layout.js";
 import { initGlossary } from "./glossary.js";
 import { initSetup } from "./setup.js";
+import { initAssign } from "./assign.js";
 import { initDock } from "./dock.js";
 import { initTerminal } from "./terminal.js";
 import { initAttention } from "./attention.js";
@@ -34,6 +35,7 @@ async function bootstrap() {
   await initGame("game-container");
   store.connectSSE();
   initSetup();
+  initAssign();
   initTerminal().catch((err) => console.error("[terminal] failed to start", err));
 }
 

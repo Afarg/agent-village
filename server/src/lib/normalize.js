@@ -175,6 +175,9 @@ function buildAgentCharacter(def, rawState, computedRooms, peers = []) {
     // free room — the page tells the user to choose one.
     unassigned: how === "none",
     roomHow: how,
+    // §8.3: "review" = decided from the description only — shown as 要確認
+    // until the user confirms it; "unassigned" = no room decided.
+    roomCheck: how === "none" ? "unassigned" : how === "description" ? "review" : null,
     // A `room:` that names a room this office does not have.
     missingRoom: def.room && how === "none" ? def.room : null,
     paletteMain: pal.main,

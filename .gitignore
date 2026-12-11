@@ -29,3 +29,8 @@ docs/portfolio/video-assets/
 docs/portfolio/audio/
 docs/portfolio/demo/
 docs/portfolio/video-build/logs/
+
+# 開発用のエージェント（配布パックに入れない。手元のファイルは残す。design 21 §10）
+.claude/agents/agent-creator.md
+assets/custom/characters/agent-creator.png
+assets/custom/characters/agent-creator/

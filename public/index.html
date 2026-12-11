@@ -110,7 +110,10 @@
         <div id="tab-rooms" class="tab-panel" hidden>
           <div class="row" style="justify-content: space-between;">
             <h2 style="margin:0;">部屋一覧</h2>
-            <button class="btn" id="room-add-toggle-btn" type="button">＋ 部屋を追加</button>
+            <span class="row" style="gap:6px;">
+              <button class="btn" id="room-assign-btn" type="button" data-open-assign title="全エージェントの働く部屋を一覧で見直して、まとめて決めます">🗂 部屋の割り振り</button>
+              <button class="btn" id="room-add-toggle-btn" type="button">＋ 部屋を追加</button>
+            </span>
           </div>
           <div id="room-add-form" class="appearance-editor" hidden>
             <div class="row">
@@ -200,14 +203,30 @@
         <button class="setup-close" type="button" aria-label="閉じる">×</button>
       </div>
       <div class="setup-tabs" role="tablist">
+        <button type="button" role="tab" data-setup-tab="start">はじめに</button>
         <button type="button" role="tab" data-setup-tab="hooks">① フックの導入</button>
-        <button type="button" role="tab" data-setup-tab="chars">② エージェントキャラの導入</button>
-        <button type="button" role="tab" data-setup-tab="terminal">③ Claude Code をここで使う</button>
+        <button type="button" role="tab" data-setup-tab="starter">② エージェントとスキル</button>
+        <button type="button" role="tab" data-setup-tab="chars">③ キャラの見た目</button>
+        <button type="button" role="tab" data-setup-tab="terminal">④ Claude Code をここで使う</button>
       </div>
       <div class="setup-panel" id="setup-panel" role="tabpanel"></div>
       <div class="setup-foot">
         <label id="setup-dismiss-row"><input type="checkbox" id="setup-dismiss" /> このプロジェクトでは、次から自動で開かない</label>
         <button class="btn setup-close" type="button">閉じる</button>
+      </div>
+    </div>
+  </dialog>
+  <!-- 部屋の割り振り（assign.js、docs/design/21 §8.4） -->
+  <dialog id="assign-dialog" aria-labelledby="assign-title">
+    <div class="setup-inner">
+      <div class="setup-head">
+        <h2 id="assign-title">🗂 部屋の割り振り</h2>
+        <button class="setup-close assign-close" type="button" aria-label="閉じる">×</button>
+      </div>
+      <div class="setup-panel" id="assign-body"></div>
+      <div class="setup-foot">
+        <button class="btn btn-primary" type="button" id="assign-save">まとめて決める</button>
+        <button class="btn assign-close" type="button">閉じる</button>
       </div>
     </div>
   </dialog>

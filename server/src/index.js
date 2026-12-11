@@ -24,13 +24,16 @@ const projectRegistry = require("./lib/projectRegistry");
 const { readConfigOverview } = require("./lib/configOverview");
 const hookSetup = require("./lib/hookSetup");
 const villageSettings = require("./lib/villageSettings");
+const projectSetup = require("./lib/projectSetup");
 const { WebSocketServer } = require("ws");
 const { createGuard } = require("./lib/accessGuard");
 const terminals = require("./lib/terminalManager");
 const live = require("./lib/liveStore");
 const { hello, helloMac } = require("./lib/hookClient");
 const { createAttention } = require("./lib/attention");
-const { createProjectContext, projectId, peekProject, countWorking } = require("./lib/projectContext");
+const { createProjectContext, projectId, peekProject, countWorking, MAIN_LOOK_ID } = require("./lib/projectContext");
+const { STARTER_DIR, STARTER_URL } = require("./lib/starterLooks");
+const starterKit = require("./lib/starterKit");
 
 // See docs/design/04-multi-project-integration.md for the install-root vs.
 // target-root split this implements.
@@ -207,6 +210,10 @@ function lookPatch(ctx, body, { allowBreak = true } = {}) {
     if (body.color !== null && !LOOK_COLORS.some((c) => c.key === body.color)) return { error: "その色は選べません" };
     patch.color = body.color;
   }
+  if ("plain" in body) {
+    if (typeof body.plain !== "boolean") return { error: "plain は true か false で指定してください" };
+    patch.plain = body.plain;
+  }
   if ("room" in body) {
     const computed = ctx.rooms.getComputed();
     const ok = body.room === null || computed.rooms.some((r) => r.id === body.room) || (allowBreak && body.room === computed.breakRoom.id);
@@ -218,9 +225,47 @@ function lookPatch(ctx, body, { allowBreak = true } = {}) {
 
 api.get("/looks", (req, res) => res.json({ colors: LOOK_COLORS, nameMax: LOOK_NAME_MAX }));
 
+// Room of several agents at once (design 21 §8.4, the 部屋の割り振り table).
+// body: { rooms: { <agentId>: <roomId> | null } } — null = back to automatic.
+// All are checked first; nothing is saved if one is wrong.
+api.put("/agents/rooms", (req, res) => {
+  if (!sameOriginJson(req)) return res.status(403).json({ error: "このダッシュボードの画面からのみ変更できます" });
+  const rooms = req.body && req.body.rooms;
+  if (!rooms || typeof rooms !== "object" || Array.isArray(rooms)) return res.status(400).json({ error: "rooms がありません" });
+  const ids = Object.keys(rooms);
+  if (!ids.length || ids.length > 500) return res.status(400).json({ error: "エージェントの数が不正です" });
+  const computed = req.ctx.rooms.getComputed();
+  const patches = {};
+  for (const agentId of ids) {
+    if (!req.ctx.defs[agentId] && !req.ctx.tempDef(agentId, computed)) return res.status(404).json({ error: `未知のエージェントです: ${agentId}` });
+    const { patch, error } = lookPatch(req.ctx, { room: rooms[agentId] });
+    if (error) return res.status(400).json({ error: `${agentId}: ${error}` });
+    patches[agentId] = patch;
+  }
+  try {
+    req.ctx.setAppearanceMany(patches);
+  } catch (err) {
+    return res.status(500).json({ error: `保存できませんでした: ${err.message}` });
+  }
+  for (const agentId of ids) req.ctx.broadcast("definition", agentId, "updated");
+  res.json({ ok: true, saved: ids.length });
+});
+
 api.put("/agents/:agentId/look", (req, res) => {
   if (!sameOriginJson(req)) return res.status(403).json({ error: "このダッシュボードの画面からのみ変更できます" });
   const { agentId } = req.params;
+  // The ★ conversations: only "use the bundled image or a colored figure" (design 21 §10).
+  if (agentId === MAIN_LOOK_ID) {
+    const body = req.body || {};
+    if (Object.keys(body).some((k) => k !== "plain") || typeof body.plain !== "boolean") return res.status(400).json({ error: "メインの会話は plain だけ変更できます" });
+    try {
+      req.ctx.setAppearance(MAIN_LOOK_ID, { plain: body.plain });
+    } catch (err) {
+      return res.status(500).json({ error: `保存できませんでした: ${err.message}` });
+    }
+    req.ctx.refreshSessions();
+    return res.json({ ok: true });
+  }
   // A temporary character (built-in subagent at work) can be given a room
   // too: kept for the next time it works (design 21 §7.3).
   if (!req.ctx.defs[agentId] && !req.ctx.tempDef(agentId, req.ctx.rooms.getComputed())) return res.status(404).json({ error: `未知のエージェントです: ${agentId}` });
@@ -513,9 +558,11 @@ api.patch("/agents/:agentId/name", (req, res) => {
 });
 
 // ---- custom character sprite upload -------------------------------------------------
+// `_main` (MAIN_LOOK_ID) = the look of the project's main conversations (★).
+const hasLook = (ctx, agentId) => !!ctx.defs[agentId] || agentId === MAIN_LOOK_ID;
 api.post("/agents/:agentId/sprite", upload.single("sprite"), (req, res) => {
   const { agentId } = req.params;
-  if (!req.ctx.defs[agentId]) return res.status(404).json({ error: `未知のエージェントです: ${agentId}` });
+  if (!hasLook(req.ctx, agentId)) return res.status(404).json({ error: `未知のエージェントです: ${agentId}` });
   if (!req.file) return res.status(400).json({ error: "画像ファイルが送信されていません" });
   if (req.file.mimetype !== "image/png") return res.status(400).json({ error: "PNG形式の画像のみアップロードできます" });
   if (req.file.size > CHARACTER_SPRITE.maxBytes) {
@@ -552,7 +599,7 @@ api.delete("/agents/:agentId/sprite", (req, res) => {
 // selection sends every file in the folder that way (server/public/js/hud.js).
 api.post("/agents/:agentId/animation", upload.array("files", 20), (req, res) => {
   const { agentId } = req.params;
-  if (!req.ctx.defs[agentId]) return res.status(404).json({ error: `未知のエージェントです: ${agentId}` });
+  if (!hasLook(req.ctx, agentId)) return res.status(404).json({ error: `未知のエージェントです: ${agentId}` });
 
   const files = req.files || [];
   if (files.length === 0) return res.status(400).json({ error: "ファイルが送信されていません" });
@@ -749,6 +796,53 @@ api.get("/config", (req, res) => {
     res.json(readConfigOverview(req.ctx.root));
   } catch (err) {
     res.status(500).json({ error: `構成の読み込みに失敗しました: ${err.message}` });
+  }
+});
+
+// ---- new or existing project, .gitignore lines (docs/design/21 §8.5) -------------------------------------
+api.get("/setup/project", (req, res) => {
+  try {
+    res.json(projectSetup.status(req.ctx.root));
+  } catch (err) {
+    res.status(500).json({ error: `プロジェクトの状態を読めませんでした: ${err.message}` });
+  }
+});
+
+// ---- standard agents and skills (design 21 §9.1) -----------------------------
+function starterContext(ctx) {
+  const computed = ctx.rooms.getComputed();
+  const coveredRooms = Object.values(ctx.defs)
+    .map((def) => ctx.buildCharacter(def, computed))
+    .filter((c) => c && !c.unassigned)
+    .map((c) => c.roomId);
+  return { existingIds: Object.keys(ctx.defs), coveredRooms };
+}
+const starterLang = (v) => (starterKit.LANGS.includes(v) ? v : "ja");
+
+api.get("/setup/starter", (req, res) => {
+  try {
+    res.json(starterKit.status(req.ctx.root, starterLang(req.query.lang), starterContext(req.ctx)));
+  } catch (err) {
+    res.status(500).json({ error: `同梱の一覧を読めませんでした: ${err.message}` });
+  }
+});
+
+// body: { lang, agents: [names], skills: [names], dryRun }. New files only.
+api.post("/setup/starter", (req, res) => {
+  if (!sameOriginJson(req)) return res.status(403).json({ error: "このダッシュボードの画面からのみ実行できます" });
+  const b = req.body || {};
+  if (!starterKit.LANGS.includes(b.lang)) return res.status(400).json({ error: "言語を選んでください" });
+  const list = (v) => (Array.isArray(v) && v.every((x) => typeof x === "string") && v.length <= 50 ? v : null);
+  const agents = list(b.agents || []);
+  const skills = list(b.skills || []);
+  if (!agents || !skills) return res.status(400).json({ error: "agents と skills は名前の配列で指定してください" });
+  if (!agents.length && !skills.length) return res.status(400).json({ error: "入れるものを選んでください" });
+  try {
+    const result = starterKit.install(req.ctx.root, b.lang, { agents, skills, dryRun: !!b.dryRun, existingIds: Object.keys(req.ctx.defs) });
+    res.json({ ok: true, dryRun: !!b.dryRun, ...result });
+  } catch (err) {
+    const known = /^同梱にない/.test(err.message);
+    res.status(known ? 400 : 500).json({ error: known ? err.message : `入れられませんでした: ${err.message}` });
   }
 });
 
@@ -1061,6 +1155,7 @@ app.use("/api", (req, res, next) => {
 }, api);
 
 app.use("/assets/custom", (req, res, next) => home.customAssetStatic(req, res, next));
+app.use(STARTER_URL, express.static(STARTER_DIR, { index: false })); // design 21 §10
 // Only for a project that is open: an asset URL is never a way to open one.
 app.use("/assets/p/:pid", (req, res, next) => {
   const ctx = contexts.get(req.params.pid);

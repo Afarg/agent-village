@@ -33,6 +33,11 @@ const ROOM_TILE_RECOMMENDED = { square: { w: 240, h: 208 }, wide: { w: 404, h: 2
 const SESSION_SHOW_MS = 12 * 3600 * 1000;
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const SESSION_PALETTE = palette.yellow || palette._default;
+// Image and animation of the main conversations (★): one look for all of a
+// project's conversations, kept like an agent's under this id. Agent ids are
+// slugs (a-z, 0-9, -), so it can never be an agent's.
+const MAIN_LOOK_ID = "_main";
+const { starterLook, MAIN_DEFAULT } = require("./starterLooks");
 
 // Subagents that come with Claude Code have no definition file (docs/design/21
 // §7.3). They are shown while they work, as temporary characters, in the room
@@ -117,25 +122,42 @@ function createProjectContext(root, { assetBase }) {
       ...(roomExists(computed, look.room) ? { room: look.room } : {}),
     };
   }
-  const lookOf = (look) => ({ color: (look && look.color) || null, room: (look && look.room) || null });
+  const lookOf = (look) => ({ color: (look && look.color) || null, room: (look && look.room) || null, plain: !!(look && look.plain) });
+  // The project's own image/animation, else the bundled one (`look:` of the
+  // definition, or the ★ default) unless "色の人形にする" was chosen (plain).
+  // starter: shown in the editor ({ id, plain, used }).
+  function lookAssets(id, starterId) {
+    const sprite = ctx.characterSprite(id);
+    const anim = ctx.characterAnimation(id);
+    if (sprite || anim) return { spriteUrl: sprite ? sprite.url : null, animation: anim ? { views: anim.views } : null, starter: null };
+    const st = starterId ? starterLook(starterId) : null;
+    if (!st) return { spriteUrl: null, animation: null, starter: null };
+    const plain = !!(ctx.appearance.agents[id] && ctx.appearance.agents[id].plain);
+    if (plain) return { spriteUrl: null, animation: null, starter: { id: st.id, plain: true, used: false } };
+    return { spriteUrl: st.spriteUrl, animation: st.animation, starter: { id: st.id, plain: false, used: true } };
+  }
 
-  ctx.setAppearance = (agentId, patch) => {
-    const next = { ...(ctx.appearance.agents[agentId] || {}) };
-    for (const k of ["color", "room"]) if (k in patch) patch[k] ? (next[k] = patch[k]) : delete next[k];
+  // patches: { <agentId>: { color?, room? } } — written to the file once (§8.4).
+  ctx.setAppearanceMany = (patches) => {
     const agents = { ...ctx.appearance.agents };
-    if (Object.keys(next).length) agents[agentId] = next;
-    else delete agents[agentId];
+    for (const [agentId, patch] of Object.entries(patches)) {
+      const next = { ...(agents[agentId] || {}) };
+      for (const k of ["color", "room", "plain"]) if (k in patch) patch[k] ? (next[k] = patch[k]) : delete next[k];
+      if (Object.keys(next).length) agents[agentId] = next;
+      else delete agents[agentId];
+    }
     ctx.appearance = { v: 1, agents };
     fs.mkdirSync(path.dirname(p.appearanceFile), { recursive: true });
     const tmp = `${p.appearanceFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(ctx.appearance, null, 2) + "\n", "utf8");
     live.retryBusy(() => fs.renameSync(tmp, p.appearanceFile));
   };
+  ctx.setAppearance = (agentId, patch) => ctx.setAppearanceMany({ [agentId]: patch });
   // A renamed agent keeps its look.
   ctx.renameAppearance = (from, to) => {
     if (!ctx.appearance.agents[from] || from === to) return;
     const look = ctx.appearance.agents[from];
-    ctx.setAppearance(from, { color: null, room: null });
+    ctx.setAppearance(from, { color: null, room: null, plain: null });
     ctx.setAppearance(to, look);
   };
 
@@ -174,10 +196,8 @@ function createProjectContext(root, { assetBase }) {
       defColor: def.color || null,
       ...(def.temporary ? { kind: "temporary", temporary: def.temporary } : {}),
     };
-    const sprite = ctx.characterSprite(def.agentId);
-    const anim = ctx.characterAnimation(def.agentId);
     // docs/design/07 §2: animation takes priority on the client; spriteUrl stays for older clients.
-    return { ...character, spriteUrl: sprite ? sprite.url : null, animation: anim ? { views: anim.views } : null };
+    return { ...character, ...lookAssets(def.agentId, def.look) };
   };
 
   // ---- main conversations (design 19 §6.3) ---------------------------------
@@ -197,6 +217,7 @@ function createProjectContext(root, { assetBase }) {
       .filter((s) => ["working", "waiting_input"].includes(s.status) && now - Date.parse(s.updatedAt) < SESSION_SHOW_MS)
       .sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)));
     const waits = live.list("waits").filter((w) => !w.agentId);
+    const mainLook = lookAssets(MAIN_LOOK_ID, MAIN_DEFAULT);
     return sessions.map((s) => {
       const look = s.look && typeof s.look === "object" ? s.look : {};
       const pal = (look.color && palette[look.color]) || SESSION_PALETTE;
@@ -221,6 +242,7 @@ function createProjectContext(root, { assetBase }) {
         roomLabel: room ? room.label : computed.genericDesk.label,
         deskSpot: room ? room.deskSpot : computed.genericDesk.deskSpot,
         unassigned: false,
+        roomCheck: null,
         paletteMain: pal.main,
         paletteShade: pal.shade,
         // The name is not here: it reaches token-checked pages only (attention titles).
@@ -231,8 +253,7 @@ function createProjectContext(root, { assetBase }) {
         result: null,
         updatedAt: s.updatedAt,
         pendingPermission: wait ? { tool: wait.tool, requestedAt: wait.requestedAt, ...(wait.kind !== "permission" ? { kind: wait.kind } : {}) } : null,
-        spriteUrl: null,
-        animation: null,
+        ...mainLook,
       };
     });
   }
@@ -314,7 +335,10 @@ function createProjectContext(root, { assetBase }) {
     ctx.sendEvent("agent-change", { kind, agentId, change, payload: null });
   };
   ctx.broadcastServerStatus = (status) => ctx.sendEvent("server-status", { status, serverTime: new Date().toISOString() });
-  ctx.broadcastAssetChange = (assetKind, id) => ctx.sendEvent("asset-change", { assetKind, id });
+  ctx.broadcastAssetChange = (assetKind, id) => {
+    ctx.sendEvent("asset-change", { assetKind, id });
+    if (assetKind === "character" && id === MAIN_LOOK_ID) ctx.refreshSessions(); // the ★ characters carry it
+  };
   // Rename/add/delete change the grid: every page refetches and reloads.
   ctx.broadcastRoomsChanged = () => ctx.sendEvent("rooms-changed", { serverTime: new Date().toISOString() });
   // Decor edits don't move anything: applied in place by the page.
@@ -396,6 +420,7 @@ function createProjectContext(root, { assetBase }) {
       ctx.appearance = next;
       for (const id of Object.keys(ctx.defs)) ctx.broadcast("definition", id, "updated");
       for (const def of ctx.tempDefs(ctx.rooms.getComputed())) ctx.broadcast("state", def.agentId, "updated");
+      ctx.refreshSessions(); // the ★ look (plain) is kept there too
     } else if (kind === "report-log") {
       // Append-only history: only the newly appended lines are read.
       for (const entry of ctx.reports.ingestFile(filePath)) ctx.sendEvent("report-added", { agentId: entry.agentId, entry });
@@ -515,4 +540,4 @@ function countWorking(defs, states) {
   return { agents: Object.keys(defs).length, working };
 }
 
-module.exports = { createProjectContext, projectId, peekProject, countWorking };
+module.exports = { MAIN_LOOK_ID, createProjectContext, projectId, peekProject, countWorking };

@@ -189,8 +189,10 @@ function groupHeadHtml(g, open) {
   }
   // Agents in the free room because no room could be decided (design 21 §7.4).
   const unassigned = g.agents.filter((a) => a.unassigned).length;
+  const review = g.agents.filter((a) => a.roomCheck === "review").length;
   const attention = waiting || errors || unread;
   const marks = [
+    review ? `<span class="rg-mark rg-review" title="説明文から決めた部屋です。合っているか確かめてください">要確認 ${review}</span>` : "",
     unassigned ? `<span class="rg-mark rg-unassigned" title="部屋が決まっていないので、フリー部屋で働いています。エージェントを選んで部屋を決めてください">部屋未設定 ${unassigned}</span>` : "",
     busy ? `<span class="rg-mark rg-busy" title="作業中の人数">作業中 ${busy}</span>` : "",
     waiting ? `<span class="rg-mark rg-wait" title="許可を待っている人数">🔒${waiting}</span>` : "",
@@ -315,6 +317,7 @@ async function loadLookColors() {
 
 // Standard characters only: a character with its own image has no clothes to color.
 function lookColorHtml(agent, currentKey, resetLabel) {
+  if (agent.starter && agent.starter.used) return `<p class="hint">標準の画像を使っているので、服の色は変えられません。下の「見た目」で「色の人形にする」を選ぶと、色を選べます。</p>`;
   if (agent.spriteUrl || agent.animation) return `<p class="hint">自分の画像を使っているので、服の色は変えられません。</p>`;
   const chips = (lookColors || [])
     .map((c) => `<button type="button" class="look-chip${currentKey === c.key ? " on" : ""}" data-look-color="${escapeHtml(c.key)}" style="--chip:${escapeHtml(c.main)}" aria-pressed="${currentKey === c.key}" title="${escapeHtml(COLOR_NAMES[c.key] || c.key)}" aria-label="${escapeHtml(COLOR_NAMES[c.key] || c.key)}"></button>`)
@@ -435,12 +438,39 @@ function agentAppearanceEditorHtml(agent) {
       <div class="row">
         <input type="file" id="agent-sprite-file" accept="image/png" />
         <button class="btn" id="agent-sprite-upload-btn" type="button">差し替える</button>
-        ${agent.spriteUrl ? `<button class="btn btn-danger" id="agent-sprite-reset-btn" type="button">初期の見た目に戻す</button>` : ""}
+        ${agent.spriteUrl && !agent.starter ? `<button class="btn btn-danger" id="agent-sprite-reset-btn" type="button">初期の見た目に戻す</button>` : ""}
       </div>
+      ${starterChoiceHtml(agent)}
       <div class="appearance-notes">${notes}</div>
-      <div id="agent-sprite-msg"></div>
+      <div id="agent-sprite-msg">${keptAssetMsg("agent-sprite-msg")}</div>
     </div>
   `;
+}
+
+// The bundled image (design 21 §10): kept unless "色の人形にする" is chosen.
+// Shown only while the project has no image of its own for this character.
+function starterChoiceHtml(agent) {
+  const st = agent.starter;
+  if (!st) return "";
+  return `<div class="starter-choice" role="radiogroup" aria-label="初期の見た目">
+      <label><input type="radio" name="starter-look" value="starter"${st.plain ? "" : " checked"}> 標準の画像（${escapeHtml(st.id)}）</label>
+      <label><input type="radio" name="starter-look" value="plain"${st.plain ? " checked" : ""}> 色の人形にする（服の色を選べます）</label>
+    </div>`;
+}
+
+function attachStarterChoice(agentId, msgEl) {
+  document.querySelectorAll('input[name="starter-look"]').forEach((r) =>
+    r.addEventListener("change", async () => {
+      try {
+        const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/look`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plain: r.value === "plain" }) });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+        keepAssetMsg("agent-sprite-msg", `<div class="appearance-success">✓ ${r.value === "plain" ? "色の人形にしました" : "標準の画像にしました"}</div>`);
+      } catch (err) {
+        if (msgEl) msgEl.innerHTML = `<div class="appearance-error">${escapeHtml(err.message)}</div>`;
+      }
+    }),
+  );
 }
 
 function attachAgentAppearanceHandlers(agentId) {
@@ -449,6 +479,7 @@ function attachAgentAppearanceHandlers(agentId) {
   const resetBtn = document.getElementById("agent-sprite-reset-btn");
   const msgEl = document.getElementById("agent-sprite-msg");
   if (!uploadBtn) return;
+  attachStarterChoice(agentId, msgEl);
 
   uploadBtn.addEventListener("click", async () => {
     const file = fileInput.files[0];
@@ -460,7 +491,9 @@ function attachAgentAppearanceHandlers(agentId) {
     msgEl.innerHTML = `<div class="appearance-notes">アップロード中…</div>`;
     try {
       await postFile(`/api/agents/${agentId}/sprite`, "sprite", file);
-      msgEl.innerHTML = `<div class="appearance-success">✓ 差し替えました</div>`;
+      fileInput.value = "";
+      renderAgentDetail(); // the redraw may have waited for the upload (fileChosen)
+      keepAssetMsg("agent-sprite-msg", `<div class="appearance-success">✓ 差し替えました</div>`);
     } catch (err) {
       msgEl.innerHTML = `<div class="appearance-error">${escapeHtml(err.message)}</div>`;
     } finally {
@@ -490,7 +523,10 @@ function agentAnimationEditorHtml(agent) {
     : "";
 
   const viewNames = agent.animation ? Object.keys(agent.animation.views) : [];
-  const summary = viewNames.length
+  const own = agent.animation && !(agent.starter && agent.starter.used);
+  const summary = agent.starter && agent.starter.used
+    ? `<div class="appearance-notes">標準のアニメーション（${escapeHtml(agent.starter.id)}）を使っています。アップロードすると、こちらに置き換わります。</div>`
+    : viewNames.length
     ? `<div class="appearance-notes">現在のアングル: ${viewNames.map((v) => VIEW_LABEL[v] || v).join("・")}</div>`
     : `<div class="appearance-notes">未設定（静止画のみ）</div>`;
 
@@ -500,10 +536,10 @@ function agentAnimationEditorHtml(agent) {
       <div class="row">
         <input type="file" id="agent-anim-files" webkitdirectory multiple />
         <button class="btn" id="agent-anim-upload-btn" type="button">アップロード</button>
-        ${agent.animation ? `<button class="btn btn-danger" id="agent-anim-reset-btn" type="button">アニメーションを解除</button>` : ""}
+        ${own ? `<button class="btn btn-danger" id="agent-anim-reset-btn" type="button">アニメーションを解除</button>` : ""}
       </div>
       <div class="appearance-notes">${notes}</div>
-      <div id="agent-anim-msg"></div>
+      <div id="agent-anim-msg">${keptAssetMsg("agent-anim-msg")}</div>
     </div>
   `;
 }
@@ -525,7 +561,9 @@ function attachAgentAnimationHandlers(agentId) {
     msgEl.innerHTML = `<div class="appearance-notes">アップロード中…</div>`;
     try {
       await postFiles(`/api/agents/${agentId}/animation`, "files", files);
-      msgEl.innerHTML = `<div class="appearance-success">✓ アニメーションを設定しました</div>`;
+      filesInput.value = "";
+      renderAgentDetail(); // the redraw may have waited for the upload (fileChosen)
+      keepAssetMsg("agent-anim-msg", `<div class="appearance-success">✓ アニメーションを設定しました</div>`);
     } catch (err) {
       msgEl.innerHTML = `<div class="appearance-error">${escapeHtml(err.message)}</div>`;
     } finally {
@@ -787,7 +825,7 @@ function attachStaleHelpHandlers(agent) {
 // record (§7.2) and are gone when the conversation ends.
 function sessionDetailHtml(agent) {
   const look = agent.look || {};
-  return `<p class="hint">メインの会話です。画像の差し替えはできず、報告の履歴にも入りません。</p>
+  return `<p class="hint">メインの会話です。報告の履歴には入りません。</p>
     ${agent.pendingPermission ? `<p class="hint">許可や質問への回答は、「操作待ち」タブか、会話を開いている端末で行います。</p>` : ""}
     <div class="look-editor" data-look-for="session">
       <div class="at-label">名前</div>
@@ -800,8 +838,18 @@ function sessionDetailHtml(agent) {
       <div class="at-label">作業する部屋</div>
       ${lookRoomHtml(look.room, "フリー部屋")}
       <div class="look-msg" role="status"></div>
-    </div>`;
+    </div>
+    <details class="agent-edit main-look-edit" ${mainLookOpen ? "open" : ""}>
+      <summary>見た目・アニメーションを変更する（メインの会話すべて）</summary>
+      <p class="hint">このプロジェクトのメインの会話（★）すべてに使われます。会話が終わっても残ります。一覧のアイコンにもなります。</p>
+      <h4>見た目</h4>
+      ${agentAppearanceEditorHtml(agent)}
+      <h4>アニメーション（まばたき・歩行）</h4>
+      ${agentAnimationEditorHtml(agent)}
+    </details>`;
 }
+let mainLookOpen = false;
+const MAIN_LOOK_ID = "_main"; // server/src/lib/projectContext.js
 
 // docs/design/21 §7.4: an agent in the free room because no room could be
 // decided. The room is chosen right here; the same choice as 働く部屋 below.
@@ -816,8 +864,39 @@ function unassignedHtml(agent) {
     <p>${why}そのため<b>フリー部屋</b>で働いています。働く部屋を選んでください。</p>
     <div class="row"><select id="ua-room" aria-label="働く部屋を選ぶ"><option value="">部屋を選ぶ…</option>${rooms.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.label)}</option>`).join("")}</select></div>
     <p class="hint">選んだ部屋はダッシュボードに保存され、定義ファイルは書き換えません。定義ファイルに <code>room: 部屋のID</code> と書いて決めることもできます。</p>
+    <button class="link-btn" type="button" data-open-assign>🗂 全員の部屋をまとめて見直す ›</button>
     <div id="ua-msg" role="status"></div>
   </section>`;
+}
+
+// §8.3: the room was decided from the description only — ask to confirm it.
+function reviewHtml(agent) {
+  if (agent.roomCheck !== "review") return "";
+  const rooms = (store.rooms && store.rooms.rooms) || [];
+  return `<section class="unassigned-help review-help" id="review-help">
+    <div class="ua-title">🔍 部屋を確認してください</div>
+    <p>説明文から <b>${escapeHtml(agent.roomLabel)}</b> に決めました。合っていれば「この部屋でよい」を押してください。違うときは部屋を選んでください。</p>
+    <div class="row"><button class="btn btn-primary" type="button" id="rv-ok">この部屋でよい</button>
+      <select id="rv-room" aria-label="別の部屋を選ぶ"><option value="">別の部屋を選ぶ…</option>${rooms.filter((r) => r.id !== agent.roomId).map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.label)}</option>`).join("")}</select></div>
+    <p class="hint">選んだ部屋はダッシュボードに保存され、定義ファイルは書き換えません。</p>
+    <button class="link-btn" type="button" data-open-assign>🗂 全員の部屋をまとめて見直す ›</button>
+    <div id="rv-msg" role="status"></div>
+  </section>`;
+}
+
+function attachReviewHandlers(agent) {
+  const ok = document.getElementById("rv-ok");
+  if (!ok) return;
+  const save = async (room) => {
+    const msg = document.getElementById("rv-msg");
+    try {
+      await putJson(`/api/agents/${encodeURIComponent(agent.agentId)}/look`, { room });
+    } catch (err) {
+      if (msg) msg.innerHTML = `<div class="appearance-error">${escapeHtml(err.message)}</div>`;
+    }
+  };
+  ok.addEventListener("click", () => save(agent.roomId));
+  document.getElementById("rv-room").addEventListener("change", (e) => e.target.value && save(e.target.value));
 }
 
 function attachUnassignedHandlers(agent) {
@@ -844,9 +923,27 @@ function temporaryDetailHtml(agent) {
     ${agentLookHtml(agent)}`;
 }
 
+// A file chosen for upload but not sent yet would be lost by a redraw (a main
+// conversation's status changes often), so the panel waits until it is sent.
+let detailShownFor = null;
+// The result of an image upload stays a few seconds: the upload itself makes
+// the panel redraw (like lookMsg for the look editor).
+let assetMsg = { elId: null, html: "", until: 0 };
+function keepAssetMsg(elId, html) {
+  assetMsg = { elId, html, until: Date.now() + 5000 };
+  const el = document.getElementById(elId);
+  if (el) el.innerHTML = html;
+}
+const keptAssetMsg = (elId) => (assetMsg.elId === elId && Date.now() < assetMsg.until ? assetMsg.html : "");
+function fileChosen(panel) {
+  return [...panel.querySelectorAll("#agent-sprite-file, #agent-anim-files")].some((i) => i.files && i.files.length);
+}
+
 function renderAgentDetail() {
   const panel = document.getElementById("agent-detail-panel");
   const agent = store.selectedAgentId ? store.getAgent(store.selectedAgentId) : null;
+  if (agent && detailShownFor === agent.agentId && fileChosen(panel)) return;
+  detailShownFor = agent ? agent.agentId : null;
 
   if (!agent) {
     if (agentContexts.agentId) closedAgent(agentContexts.agentId);
@@ -873,6 +970,7 @@ function renderAgentDetail() {
     </div>
     ${isStale(agent) ? staleHelpHtml(agent) : ""}
     ${unassignedHtml(agent)}
+    ${reviewHtml(agent)}
     <div class="description">${escapeHtml(agent.description || "(説明なし)")}</div>
     ${toolsHtml ? `<div class="tools">${toolsHtml}</div>` : ""}
     ${agent.task ? `<div class="meta">現在のタスク: ${escapeHtml(agent.task.title)}</div>` : ""}
@@ -910,10 +1008,14 @@ function renderAgentDetail() {
       if (kept.focused) input.focus();
     }
     attachLookHandlers(`/api/sessions/${encodeURIComponent(agent.sessionId)}/look`);
+    panel.querySelector(".main-look-edit")?.addEventListener("toggle", (e) => (mainLookOpen = e.target.open));
+    attachAgentAppearanceHandlers(MAIN_LOOK_ID);
+    attachAgentAnimationHandlers(MAIN_LOOK_ID);
     panel.scrollTop = scrollTop;
     return;
   }
   attachUnassignedHandlers(agent);
+  attachReviewHandlers(agent);
   if (agent.kind === "temporary") {
     attachLookHandlers(`/api/agents/${encodeURIComponent(agent.agentId)}/look`);
     if (isStale(agent)) attachStaleHelpHandlers(agent);
