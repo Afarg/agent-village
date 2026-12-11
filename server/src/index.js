@@ -32,7 +32,7 @@ const live = require("./lib/liveStore");
 const { hello, helloMac } = require("./lib/hookClient");
 const { createAttention } = require("./lib/attention");
 const { createProjectContext, projectId, peekProject, countWorking, MAIN_LOOK_ID } = require("./lib/projectContext");
-const { STARTER_DIR, STARTER_URL } = require("./lib/starterLooks");
+const { STARTER_DIR, STARTER_URL, starterLook, orderedStarterLooks } = require("./lib/starterLooks");
 const starterKit = require("./lib/starterKit");
 
 // See docs/design/04-multi-project-integration.md for the install-root vs.
@@ -214,6 +214,14 @@ function lookPatch(ctx, body, { allowBreak = true } = {}) {
     if (typeof body.plain !== "boolean") return { error: "plain は true か false で指定してください" };
     patch.plain = body.plain;
   }
+  // A bundled character chosen on the screen (design 22); null = back to the
+  // definition's `look:` or one handed out automatically.
+  if ("starter" in body) {
+    if (body.starter !== null && !starterLook(body.starter)) return { error: "その標準キャラはありません" };
+    patch.look = body.starter;
+    patch.lookAuto = null;
+    if (body.starter !== null) patch.plain = false;
+  }
   if ("room" in body) {
     const computed = ctx.rooms.getComputed();
     const ok = body.room === null || computed.rooms.some((r) => r.id === body.room) || (allowBreak && body.room === computed.breakRoom.id);
@@ -223,7 +231,39 @@ function lookPatch(ctx, body, { allowBreak = true } = {}) {
   return { patch };
 }
 
-api.get("/looks", (req, res) => res.json({ colors: LOOK_COLORS, nameMax: LOOK_NAME_MAX }));
+api.get("/looks", (req, res) => res.json({ colors: LOOK_COLORS, nameMax: LOOK_NAME_MAX, starters: orderedStarterLooks().map((id) => starterLook(id)) }));
+
+// キャラの割り当て (design 22 §5): where おまかせ would send each agent, not saved.
+api.get("/agents/looks/plan", (req, res) => res.json({ plan: req.ctx.planLooks({ redo: req.query.redo === "1" }) }));
+
+// Characters of several agents at once. body: { looks: { <agentId>: value } },
+// value: "<starter id>" (chosen), "plain" (colored figure), "auto:<starter id>"
+// (handed out, as the plan showed), "auto" (handed out by the server).
+// All are checked first; nothing is saved if one is wrong.
+api.put("/agents/looks", (req, res) => {
+  if (!sameOriginJson(req)) return res.status(403).json({ error: "このダッシュボードの画面からのみ変更できます" });
+  const looks = req.body && req.body.looks;
+  if (!looks || typeof looks !== "object" || Array.isArray(looks)) return res.status(400).json({ error: "looks を指定してください" });
+  const ids = Object.keys(looks);
+  const patches = {};
+  for (const agentId of ids) {
+    if (!req.ctx.defs[agentId]) return res.status(404).json({ error: `${agentId}: そのエージェントはいません` });
+    const v = looks[agentId];
+    if (v === "plain") patches[agentId] = { plain: true };
+    else if (v === "auto") patches[agentId] = { look: null, lookAuto: null, plain: false };
+    else if (typeof v === "string" && v.startsWith("auto:") && starterLook(v.slice(5))) patches[agentId] = { look: v.slice(5), lookAuto: true, plain: false };
+    else if (typeof v === "string" && starterLook(v)) patches[agentId] = { look: v, lookAuto: null, plain: false };
+    else return res.status(400).json({ error: `${agentId}: その標準キャラはありません` });
+  }
+  try {
+    req.ctx.setAppearanceMany(patches);
+  } catch (err) {
+    return res.status(500).json({ error: `保存できませんでした: ${err.message}` });
+  }
+  req.ctx.autoAssignLooks(); // "auto" rows
+  for (const agentId of ids) req.ctx.broadcast("definition", agentId, "updated");
+  res.json({ ok: true, saved: ids.length });
+});
 
 // Room of several agents at once (design 21 §8.4, the 部屋の割り振り table).
 // body: { rooms: { <agentId>: <roomId> | null } } — null = back to automatic.
@@ -276,6 +316,7 @@ api.put("/agents/:agentId/look", (req, res) => {
   } catch (err) {
     return res.status(500).json({ error: `保存できませんでした: ${err.message}` });
   }
+  if (patch.look === null) req.ctx.autoAssignLooks(); // back to automatic
   req.ctx.broadcast("definition", agentId, "updated");
   const computed = req.ctx.rooms.getComputed();
   res.json({ ok: true, character: req.ctx.buildCharacter(req.ctx.defs[agentId] || req.ctx.tempDef(agentId, computed), computed) });

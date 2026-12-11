@@ -213,7 +213,8 @@ function staleHint(a) {
 }
 
 function agentRowHtml(a) {
-  const thumbStyle = a.spriteUrl ? `background-image:url('${a.spriteUrl}')` : `background-color:${a.paletteMain || "#94b0c2"}`;
+  const thumbUrl = a.iconUrl || a.spriteUrl;
+  const thumbStyle = thumbUrl ? `background-image:url('${thumbUrl}')` : `background-color:${a.paletteMain || "#94b0c2"}`;
   const pp = a.pendingPermission;
   const expanded = !!pp && expandedPermissionRows.has(a.agentId);
   const statusHtml = isStale(a)
@@ -304,11 +305,14 @@ function tickPermissionElapsed() {
 // ---- clothing color and work room (design 19 §7.2) -----------------------------
 const COLOR_NAMES = { red: "赤", blue: "青", green: "緑", yellow: "黄", purple: "紫", magenta: "赤紫", orange: "橙", pink: "桃", cyan: "水色" };
 let lookColors = null; // [{ key, main }] from /api/looks
+let lookStarters = []; // [{ id, spriteUrl }] bundled characters, in the order they are handed out
 async function loadLookColors() {
   if (lookColors) return lookColors;
   try {
     const res = await fetch("/api/looks");
-    lookColors = res.ok ? (await res.json()).colors : [];
+    const body = res.ok ? await res.json() : {};
+    lookColors = body.colors || [];
+    lookStarters = body.starters || [];
   } catch {
     lookColors = [];
   }
@@ -452,13 +456,32 @@ function agentAppearanceEditorHtml(agent) {
 function starterChoiceHtml(agent) {
   const st = agent.starter;
   if (!st) return "";
+  // Which bundled character (design 22): handed out automatically, or chosen here.
+  const opts = lookStarters.map((s) => `<option value="${escapeHtml(s.id)}"${!st.auto && s.id === st.id ? " selected" : ""}>${escapeHtml(s.id)}</option>`).join("");
+  // Not for the ★ conversations: they keep business-character-b (design 21 §10).
+  const pick = lookStarters.length && agent.kind !== "session"
+    ? `<label class="starter-pick">標準キャラ <select id="starter-pick"><option value=""${st.auto ? " selected" : ""}>おまかせ（自動で割り当て${st.auto ? `：${escapeHtml(st.id)}` : ""}）</option>${opts}</select></label>`
+    : "";
   return `<div class="starter-choice" role="radiogroup" aria-label="初期の見た目">
-      <label><input type="radio" name="starter-look" value="starter"${st.plain ? "" : " checked"}> 標準の画像（${escapeHtml(st.id)}）</label>
+      <label><input type="radio" name="starter-look" value="starter"${st.plain ? "" : " checked"}> 標準の画像（${escapeHtml(st.id)}${st.auto ? "・自動で割り当て" : ""}）</label>
       <label><input type="radio" name="starter-look" value="plain"${st.plain ? " checked" : ""}> 色の人形にする（服の色を選べます）</label>
+      ${pick}
     </div>`;
 }
 
 function attachStarterChoice(agentId, msgEl) {
+  const pick = document.getElementById("starter-pick");
+  if (pick)
+    pick.addEventListener("change", async () => {
+      try {
+        const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/look`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ starter: pick.value || null }) });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+        keepAssetMsg("agent-sprite-msg", `<div class="appearance-success">✓ ${pick.value ? `${escapeHtml(pick.value)} にしました` : "自動の割り当てに戻しました"}</div>`);
+      } catch (err) {
+        if (msgEl) msgEl.innerHTML = `<div class="appearance-error">${escapeHtml(err.message)}</div>`;
+      }
+    });
   document.querySelectorAll('input[name="starter-look"]').forEach((r) =>
     r.addEventListener("change", async () => {
       try {

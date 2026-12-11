@@ -95,10 +95,13 @@
         <div id="tab-agents" class="tab-panel">
           <div class="agents-head">
             <h2>エージェント一覧</h2>
+            <div class="agents-head-right">
+            <button type="button" id="char-assign-btn" class="char-btn" data-open-charassign title="エージェントごとのキャラ（アイコン・アニメーション）を一覧で見て、自動で割り当てます">🎭 キャラの割り当て<span class="char-btn-dot" hidden></span></button>
             <div id="unread-wrap">
               <button type="button" id="unread-badge" class="unread-badge" aria-haspopup="true" aria-expanded="false">未読なし</button>
               <div id="unread-pop" class="unread-pop" hidden></div>
               <div id="unread-toast" class="unread-toast" role="status" hidden></div>
+            </div>
             </div>
           </div>
           <ul id="agent-list"></ul>
@@ -228,6 +231,32 @@
         <button class="btn btn-primary" type="button" id="assign-save">まとめて決める</button>
         <button class="btn assign-close" type="button">閉じる</button>
       </div>
+    </div>
+  </dialog>
+  <!-- キャラの割り当て（charassign.js、docs/design/22 §5） -->
+  <dialog id="charassign-dialog" aria-labelledby="charassign-title">
+    <div class="setup-inner">
+      <div class="setup-head">
+        <h2 id="charassign-title">🎭 キャラの割り当て</h2>
+        <button class="setup-close charassign-close" type="button" aria-label="閉じる">×</button>
+      </div>
+      <div class="setup-panel" id="charassign-body"></div>
+      <div class="setup-foot">
+        <button class="btn" type="button" id="charassign-redo">おまかせで割り当て直す</button>
+        <button class="btn btn-primary" type="button" id="charassign-save">まとめて決める</button>
+        <button class="btn charassign-close" type="button">閉じる</button>
+      </div>
+    </div>
+  </dialog>
+  <!-- キャラのアニメーションを大きく見る（charassign.js、docs/design/22 §6） -->
+  <dialog id="charpreview-dialog" aria-labelledby="charpreview-title">
+    <div class="setup-inner">
+      <div class="setup-head">
+        <h2 id="charpreview-title">アニメーション</h2>
+        <button class="setup-close charpreview-close" type="button" aria-label="閉じる">×</button>
+      </div>
+      <div class="setup-panel" id="charpreview-body"></div>
+      <div class="setup-foot"><button class="btn charpreview-close" type="button">閉じる</button></div>
     </div>
   </dialog>
   <!-- 用語説明の小窓（glossary.js） -->

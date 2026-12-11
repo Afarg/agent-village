@@ -37,7 +37,7 @@ const SESSION_PALETTE = palette.yellow || palette._default;
 // project's conversations, kept like an agent's under this id. Agent ids are
 // slugs (a-z, 0-9, -), so it can never be an agent's.
 const MAIN_LOOK_ID = "_main";
-const { starterLook, MAIN_DEFAULT } = require("./starterLooks");
+const { starterLook, orderedStarterLooks, MAIN_DEFAULT } = require("./starterLooks");
 
 // Subagents that come with Claude Code have no definition file (docs/design/21
 // §7.3). They are shown while they work, as temporary characters, in the room
@@ -126,23 +126,80 @@ function createProjectContext(root, { assetBase }) {
   // The project's own image/animation, else the bundled one (`look:` of the
   // definition, or the ★ default) unless "色の人形にする" was chosen (plain).
   // starter: shown in the editor ({ id, plain, used }).
-  function lookAssets(id, starterId) {
+  // source: "chosen" (on the screen), "definition" (`look:`), "auto" (handed out), design 22
+  function lookAssets(id, starterId, auto = false, source = null) {
     const sprite = ctx.characterSprite(id);
     const anim = ctx.characterAnimation(id);
-    if (sprite || anim) return { spriteUrl: sprite ? sprite.url : null, animation: anim ? { views: anim.views } : null, starter: null };
+    if (sprite || anim) return { spriteUrl: sprite ? sprite.url : null, iconUrl: null, animation: anim ? { views: anim.views } : null, starter: null };
     const st = starterId ? starterLook(starterId) : null;
-    if (!st) return { spriteUrl: null, animation: null, starter: null };
+    if (!st) return { spriteUrl: null, iconUrl: null, animation: null, starter: null };
     const plain = !!(ctx.appearance.agents[id] && ctx.appearance.agents[id].plain);
-    if (plain) return { spriteUrl: null, animation: null, starter: { id: st.id, plain: true, used: false } };
-    return { spriteUrl: st.spriteUrl, animation: st.animation, starter: { id: st.id, plain: false, used: true } };
+    if (plain) return { spriteUrl: null, iconUrl: null, animation: null, starter: { id: st.id, plain: true, used: false, auto, ...(source ? { source } : {}) } };
+    return { spriteUrl: st.spriteUrl, iconUrl: st.iconUrl, animation: st.animation, starter: { id: st.id, plain: false, used: true, auto, ...(source ? { source } : {}) } };
   }
+
+  // Which bundled character an agent uses (design 22): one chosen on the
+  // screen > `look:` of the definition > one handed out automatically.
+  // -> { id, auto, source } or null
+  function starterOf(def) {
+    const a = ctx.appearance.agents[def.agentId];
+    const chosen = a && a.look && starterLook(a.look) ? a.look : null;
+    if (chosen && !a.lookAuto) return { id: chosen, auto: false, source: "chosen" };
+    if (def.look && starterLook(def.look)) return { id: def.look, auto: false, source: "definition" };
+    return chosen ? { id: chosen, auto: true, source: "auto" } : null;
+  }
+
+  // Hands a bundled character to every agent of the project that has none
+  // (no own image, no `look:`, none chosen): business characters first, then
+  // casual ones, then animals; the least used one when all are taken
+  // (design 22). Saved in appearance.json, so it stays the same; the
+  // definition files are never rewritten. Returns the ids given a character.
+  // The plan, not saved: { <agentId>: <starter id> } for every agent with no
+  // character - and, with redo, for every one handed out automatically too
+  // (design 22 §5, 「おまかせで割り当て直す」). Colored figures keep their slot.
+  ctx.planLooks = ({ redo = false } = {}) => {
+    const order = orderedStarterLooks();
+    if (!order.length) return {};
+    const uses = new Map(order.map((id) => [id, 0]));
+    const need = [];
+    for (const def of Object.values(ctx.defs)) {
+      if (ctx.characterSprite(def.agentId) || ctx.characterAnimation(def.agentId)) continue;
+      const st = starterOf(def);
+      if (st && !(redo && st.auto)) uses.set(st.id, (uses.get(st.id) || 0) + 1);
+      else need.push(def.agentId);
+    }
+    const main = ctx.appearance.agents[MAIN_LOOK_ID];
+    if (!(main && main.plain) && !ctx.characterSprite(MAIN_LOOK_ID) && !ctx.characterAnimation(MAIN_LOOK_ID)) uses.set(MAIN_DEFAULT, (uses.get(MAIN_DEFAULT) || 0) + 1);
+    const plan = {};
+    for (const agentId of need.sort()) {
+      let pick = order[0];
+      for (const id of order) if (uses.get(id) < uses.get(pick)) pick = id;
+      uses.set(pick, uses.get(pick) + 1);
+      plan[agentId] = pick;
+    }
+    return plan;
+  };
+
+  ctx.autoAssignLooks = () => {
+    const plan = ctx.planLooks();
+    if (!Object.keys(plan).length) return [];
+    const patches = {};
+    for (const [agentId, pick] of Object.entries(plan)) patches[agentId] = { look: pick, lookAuto: true };
+    try {
+      ctx.setAppearanceMany(patches);
+    } catch (err) {
+      console.warn(`[look] could not save the characters handed out: ${err.message}`);
+      return [];
+    }
+    return Object.keys(patches);
+  };
 
   // patches: { <agentId>: { color?, room? } } — written to the file once (§8.4).
   ctx.setAppearanceMany = (patches) => {
     const agents = { ...ctx.appearance.agents };
     for (const [agentId, patch] of Object.entries(patches)) {
       const next = { ...(agents[agentId] || {}) };
-      for (const k of ["color", "room", "plain"]) if (k in patch) patch[k] ? (next[k] = patch[k]) : delete next[k];
+      for (const k of ["color", "room", "plain", "look", "lookAuto"]) if (k in patch) patch[k] ? (next[k] = patch[k]) : delete next[k];
       if (Object.keys(next).length) agents[agentId] = next;
       else delete agents[agentId];
     }
@@ -157,7 +214,7 @@ function createProjectContext(root, { assetBase }) {
   ctx.renameAppearance = (from, to) => {
     if (!ctx.appearance.agents[from] || from === to) return;
     const look = ctx.appearance.agents[from];
-    ctx.setAppearance(from, { color: null, room: null, plain: null });
+    ctx.setAppearance(from, { color: null, room: null, plain: null, look: null, lookAuto: null });
     ctx.setAppearance(to, look);
   };
 
@@ -197,7 +254,8 @@ function createProjectContext(root, { assetBase }) {
       ...(def.temporary ? { kind: "temporary", temporary: def.temporary } : {}),
     };
     // docs/design/07 §2: animation takes priority on the client; spriteUrl stays for older clients.
-    return { ...character, ...lookAssets(def.agentId, def.look) };
+    const st = def.temporary ? null : starterOf(def);
+    return { ...character, ...lookAssets(def.agentId, st && st.id, !!(st && st.auto), st && st.source) };
   };
 
   // ---- main conversations (design 19 §6.3) ---------------------------------
@@ -382,6 +440,7 @@ function createProjectContext(root, { assetBase }) {
         if (def) {
           const isNew = !ctx.defs[def.agentId];
           ctx.defs[def.agentId] = def;
+          if (isNew) ctx.autoAssignLooks();
           ctx.broadcast("definition", def.agentId, isNew ? "added" : "updated");
         }
       } catch (err) {
@@ -405,6 +464,7 @@ function createProjectContext(root, { assetBase }) {
       // is then the folder's name, not the file's ("front" from "front.png").
       const isNested = path.dirname(filePath) !== p.charDir;
       const agentId = isNested ? path.basename(path.dirname(filePath)) : path.basename(filePath, ".png");
+      ctx.autoAssignLooks(); // an agent whose own image was removed gets a bundled one
       ctx.broadcastAssetChange("character", agentId);
     } else if (kind === "room-asset") {
       ctx.broadcastAssetChange("room", path.basename(filePath, ".png"));
@@ -492,6 +552,7 @@ function createProjectContext(root, { assetBase }) {
     ctx.defs = readAllAgentDefs(p.defDir);
     ctx.states = readAllStates(p.stateDir);
     ctx.appearance = readAppearance();
+    ctx.autoAssignLooks(); // when the project is connected (design 22)
   }
 
   let starting = null;
@@ -535,7 +596,7 @@ function peekProject(root) {
 function countWorking(defs, states) {
   const working = Object.values(defs).filter((d) => {
     const s = states[d.agentId];
-    return d.tools && d.tools.length && s && ["working", "assigned"].includes(s.status);
+    return (!Array.isArray(d.tools) || d.tools.length) && s && ["working", "assigned"].includes(s.status); // no tools: line = all tools
   }).length;
   return { agents: Object.keys(defs).length, working };
 }

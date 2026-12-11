@@ -3695,3 +3695,65 @@ a.pt-tab:hover {
 .agent-reports > summary .ctx-title::before {
   width: 8px;
 }
+.starter-choice .starter-pick { margin-top: 4px; cursor: default; }
+.starter-choice .starter-pick select { font-size: 12px; max-width: 260px; }
+
+/* ---- キャラの割り当て (docs/design/22 §5・§6) ---- */
+.agents-head-right { display: flex; align-items: center; gap: 6px; }
+.char-btn {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--wood-300);
+  background: rgba(192, 138, 79, 0.18);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.char-btn:hover { background: rgba(192, 138, 79, 0.34); }
+.char-btn-dot { display: inline-block; min-width: 16px; padding: 0 4px; margin-left: 4px; border-radius: 8px; background: var(--accent); color: var(--wood-900); font-weight: 700; font-size: 11px; text-align: center; }
+.char-btn-dot[hidden] { display: none; }
+#charassign-dialog, #charpreview-dialog {
+  width: min(1080px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  border: 2px solid var(--wood-500);
+  border-radius: 10px;
+  background: var(--wood-800);
+  color: var(--text);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+}
+#charpreview-dialog { width: min(720px, calc(100vw - 32px)); }
+#charassign-dialog::backdrop, #charpreview-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+.ca-filter2 { margin-left: 0; }
+.ca-table td { vertical-align: middle; }
+.ca-icon { width: 40px; height: 40px; border-radius: 6px; image-rendering: pixelated; border: 1px solid var(--line); display: inline-block; vertical-align: middle; }
+.ca-fig { background: radial-gradient(circle at 50% 35%, #e8c9a0 0 22%, transparent 23%), var(--fig, #94b0c2); }
+.ca-anims { white-space: nowrap; }
+.ca-anim-btn { padding: 0; border: 1px solid transparent; border-radius: 8px; background: none; cursor: zoom-in; display: inline-flex; gap: 4px; }
+.ca-anim-btn:hover, .ca-anim-btn:focus-visible { border-color: var(--accent); }
+.ca-anim { display: inline-block; width: 56px; height: 56px; background-size: 112px 112px; background-position: center 12%; background-repeat: no-repeat; image-rendering: pixelated; border-radius: 6px; background-color: rgba(0, 0, 0, 0.18); position: relative; }
+.ca-anim::after { position: absolute; bottom: 1px; right: 3px; font-size: 9px; color: var(--text-muted); }
+.ca-anim[data-mode="idle"]::after { content: "待機"; }
+.ca-anim[data-mode="walk"]::after { content: "歩行"; }
+.ca-note { font-size: 11px; color: var(--text-muted); }
+.ca-pick { max-width: 290px; }
+.ca-how { white-space: nowrap; font-size: 12px; }
+.ca-how.ok { color: var(--working); }
+.ca-how.auto, .ca-how.own, .ca-how.plain { color: var(--text-muted); }
+.ca-how.new { color: var(--accent); font-weight: 700; }
+.ca-pool-title { font-size: 13px; margin: 12px 0 4px; color: var(--text-muted); }
+.ca-pool { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.ca-pool-item { display: flex; flex-direction: column; align-items: center; width: 60px; padding: 3px; border-radius: 6px; border: 1px solid var(--line); }
+.ca-pool-item img { width: 40px; height: 40px; image-rendering: pixelated; }
+.ca-pool-item small { font-size: 9px; color: var(--text-muted); }
+.ca-pool-item.used img { opacity: 0.45; }
+.ca-used { color: var(--accent) !important; }
+.cp-main { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; margin: 8px 0; }
+.cp-frame { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.cp-frame img { width: 128px; height: 128px; image-rendering: pixelated; background: rgba(0, 0, 0, 0.18); border-radius: 6px; }
+.cp-icon { width: 128px; height: 128px; }
+.ca-anim.cp-big { width: 256px; height: 256px; background-size: 256px 256px; background-position: center; }
+.ca-anim.cp-big::after { content: none; }
+.cp-stills { display: flex; gap: 8px; flex-wrap: wrap; }

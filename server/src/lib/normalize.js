@@ -165,7 +165,8 @@ function buildAgentCharacter(def, rawState, computedRooms, peers = []) {
     model: def.model,
     modelStars: modelStars(def.model),
     color: def.color,
-    tools: def.tools || [],
+    // null = no tools: line (all tools); [] = declared empty (a showcase character, store.js isDummyAgent)
+    tools: Array.isArray(def.tools) ? def.tools : null,
     sourceFile: def.sourceFile,
 
     roomId,

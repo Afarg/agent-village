@@ -86,12 +86,55 @@ def hop_frame(front, up):
     return Image.fromarray(b, "RGBA")
 
 
+# Walk frames for people (design 22 §6): only the feet and lower legs move,
+# 4 px (output 128), one side per frame; no hand-raising. The app's walk
+# (make_walk_frames) lifts the bottom 23% of the body by 8 px together with
+# a hand, which for these big-headed characters tore off hands and held
+# things (business-character-e's notebook) and notched skirts and coat hems.
+WALK_FRACTION = 0.15  # at most the bottom 15% of the body moves
+WALK_SHIFT = 4        # px at output 128
+WALK_GAP = 2          # the legs count as apart where mid +-2 px has a see-through pixel
+
+
+def leg_walk_frames(front):
+    a = np.array(front.convert("RGBA"))
+    op = a[:, :, 3] > 0
+    ys, xs = np.nonzero(op)
+    y0, y1, x0, x1 = int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())
+    mid = int(round((x0 + x1) / 2))
+    top = int(y1 - (y1 - y0) * WALK_FRACTION)
+    # not above the place where the legs part (below a skirt or coat hem)
+    y = y1
+    while y > top and not op[y - 1, mid - WALK_GAP:mid + WALK_GAP + 1].all():
+        y -= 1
+    top = max(top, y)
+    frames = []
+    for side in ("right", "left"):  # walk1 = the right foot (on screen) up, as the app does
+        b = a.copy()
+        m = np.zeros(op.shape, bool)
+        m[top:y1 + 1] = op[top:y1 + 1]
+        if side == "right":
+            m[:, :mid] = False
+        else:
+            m[:, mid:] = False
+        my, mx = np.nonzero(m)
+        px = a[my, mx].copy()
+        b[my, mx] = 0
+        ok = my - WALK_SHIFT >= 0
+        b[my[ok] - WALK_SHIFT, mx[ok]] = px[ok]
+        frames.append(Image.fromarray(b, "RGBA"))
+    return frames
+
+
 def main():
     root, out_root = sys.argv[1], sys.argv[2]
     ids = sys.argv[3:] or sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d, "pixel")))
     for cid in ids:
         out = Path(out_root) / cid
         process_bundle(Path(root) / cid / "pixel", out)
+        if cid not in HOP:
+            for n, im in zip(("front_walk1.png", "front_walk2.png"), leg_walk_frames(Image.open(out / "front.png"))):
+                im.save(out / n)
         if cid in HOP:
             for n, up in zip(("front_walk1.png", "front_walk2.png"), HOP[cid]):
                 hop_frame(Image.open(out / "front.png"), up).save(out / n)

@@ -12,6 +12,7 @@ import { initLayoutControls } from "./layout.js";
 import { initGlossary } from "./glossary.js";
 import { initSetup } from "./setup.js";
 import { initAssign } from "./assign.js";
+import { initCharAssign } from "./charassign.js";
 import { initDock } from "./dock.js";
 import { initTerminal } from "./terminal.js";
 import { initAttention } from "./attention.js";
@@ -36,6 +37,7 @@ async function bootstrap() {
   store.connectSSE();
   initSetup();
   initAssign();
+  initCharAssign();
   initTerminal().catch((err) => console.error("[terminal] failed to start", err));
 }
 

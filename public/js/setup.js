@@ -235,7 +235,7 @@ function charsStep(n) {
   const agents = store.getAgents().filter((a) => a.kind !== "session");
   const withArt = agents.filter((a) => a.spriteUrl || a.animation).length;
   return `<li><h3>キャラの見た目を入れる（任意）</h3>
-    <p>入れなくても、色付きの仮の人形で表示されます。見た目を設定済み: ${withArt}人 / ${agents.length}人</p>
+    <p>入れなくても、アプリに同梱した標準キャラ（ビジネス → カジュアルの順）が自動で割り当てられます。エージェントの詳細で、別の標準キャラや色の人形に変えられます。見た目を設定済み: ${withArt}人 / ${agents.length}人</p>
     <button class="btn" type="button" data-setup-tab="chars">③ キャラの見た目を開く ›</button></li>`;
 }
 
@@ -410,7 +410,7 @@ function charsTabHtml() {
   const agents = store.getAgents();
   const withArt = agents.filter((a) => a.spriteUrl || a.animation).length;
   return `<section class="setup-sec">
-      <p>キャラの見た目は、このリポジトリにある2つのアプリで作ります。見た目を作らなくても、エージェントは色付きの仮の人形で表示されます。</p>
+      <p>キャラの見た目は、このリポジトリにある2つのアプリで作ります。見た目を作らなくても、エージェントにはアプリに同梱した標準キャラ（まばたき・歩行つき）が自動で割り当てられます。ビジネスのキャラから順に配り、足りなければカジュアルのキャラを配ります。エージェントの詳細の「標準キャラ」で選び直せます。</p>
       <p class="cfg-meta">このプロジェクトのエージェント: ${agents.length}人（うち見た目を設定済み: ${withArt}人）</p>
     </section>
     <ol class="setup-steps">
