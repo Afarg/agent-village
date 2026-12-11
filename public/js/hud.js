@@ -592,6 +592,24 @@ function attachAgentAnimationHandlers(agentId) {
 const CONTEXT_PAGE = 5;
 let agentContexts = { agentId: null, contexts: [], nextBefore: null, loading: false, error: null };
 let agentEditOpen = false;
+// The 報告 section folds (it can be long; the look editors are below it).
+// The choice is kept across agents and reloads.
+const REPORTS_OPEN_KEY = "agentVillage.reportsOpen";
+let reportsOpen = (() => {
+  try {
+    return localStorage.getItem(REPORTS_OPEN_KEY) !== "0";
+  } catch {
+    return true;
+  }
+})();
+function setReportsOpen(on) {
+  reportsOpen = on;
+  try {
+    localStorage.setItem(REPORTS_OPEN_KEY, on ? "1" : "0");
+  } catch {
+    // storage blocked: kept while the page is open
+  }
+}
 let contextsFetchSeq = 0;
 
 function agentContextsHtml(agent) {
@@ -657,6 +675,10 @@ async function openContext(agentId, seq) {
   openAgent(agentId);
   if (seq === null) return;
   const panel = document.getElementById("agent-detail-panel");
+  // The 報告 section may be folded: a jump to a report opens it.
+  setReportsOpen(true);
+  const fold = panel.querySelector(".agent-reports");
+  if (fold) fold.open = true;
   const has = () => agentContexts.agentId === agentId && agentContexts.contexts.some((c) => c.reports.some((r) => r.seq === seq));
   if (!has()) await loadAgentContexts(agentId, { reset: true, page: JUMP_PAGE });
   for (let i = 0; i < JUMP_MAX_PAGES && !has(); i++) {
@@ -939,6 +961,23 @@ function fileChosen(panel) {
   return [...panel.querySelectorAll("#agent-sprite-file, #agent-anim-files")].some((i) => i.files && i.files.length);
 }
 
+// A fold's open/closed state is recorded on the click on its summary: the
+// "toggle" event fires later, and the panel may have been redrawn by then
+// (the new fold's own toggle would undo the choice).
+function onFoldClick(details, record) {
+  const summary = details && details.querySelector(":scope > summary");
+  if (!summary) return;
+  summary.addEventListener("click", (e) => {
+    if (e.target.closest("button")) return; // buttons in the summary (一覧 ↗ …)
+    record(!details.open);
+  });
+  // Opened or closed another way (keyboard, a script): recorded too, unless
+  // this panel was already replaced (a late event from the old fold).
+  details.addEventListener("toggle", () => {
+    if (details.isConnected) record(details.open);
+  });
+}
+
 function renderAgentDetail() {
   const panel = document.getElementById("agent-detail-panel");
   const agent = store.selectedAgentId ? store.getAgent(store.selectedAgentId) : null;
@@ -976,11 +1015,13 @@ function renderAgentDetail() {
     ${agent.task ? `<div class="meta">現在のタスク: ${escapeHtml(agent.task.title)}</div>` : ""}
     ${agent.pendingPermission ? `<div class="meta">🔒 権限待ち: ${escapeHtml(agent.pendingPermission.tool)}</div>` : ""}
 
-    ${agent.kind === "session" ? sessionDetailHtml(agent) : agent.kind === "temporary" ? temporaryDetailHtml(agent) : `<h4 class="ctx-title">報告（作業ごと）
-      <button type="button" class="ctx-jump" data-jump="list" data-agent-id="${escapeHtml(agent.agentId)}" title="このエージェントの報告をレポート画面で見る">一覧 ↗</button>
-      <button type="button" class="ctx-jump" data-jump="timeline" data-agent-id="${escapeHtml(agent.agentId)}" title="このエージェントの作業をタイムラインで見る">タイムライン ↗</button>
-    </h4>
-    <div id="agent-contexts">${agentContextsHtml(agent)}</div>
+    ${agent.kind === "session" ? sessionDetailHtml(agent) : agent.kind === "temporary" ? temporaryDetailHtml(agent) : `<details class="agent-reports" ${reportsOpen ? "open" : ""}>
+      <summary><h4 class="ctx-title">報告（作業ごと）
+        <button type="button" class="ctx-jump" data-jump="list" data-agent-id="${escapeHtml(agent.agentId)}" title="このエージェントの報告をレポート画面で見る">一覧 ↗</button>
+        <button type="button" class="ctx-jump" data-jump="timeline" data-agent-id="${escapeHtml(agent.agentId)}" title="このエージェントの作業をタイムラインで見る">タイムライン ↗</button>
+      </h4></summary>
+      <div id="agent-contexts">${agentContextsHtml(agent)}</div>
+    </details>
 
     <details class="agent-edit" ${agentEditOpen ? "open" : ""}>
       <summary>名前・見た目・アニメーションを変更する</summary>
@@ -1008,7 +1049,7 @@ function renderAgentDetail() {
       if (kept.focused) input.focus();
     }
     attachLookHandlers(`/api/sessions/${encodeURIComponent(agent.sessionId)}/look`);
-    panel.querySelector(".main-look-edit")?.addEventListener("toggle", (e) => (mainLookOpen = e.target.open));
+    onFoldClick(panel.querySelector(".main-look-edit"), (open) => (mainLookOpen = open));
     attachAgentAppearanceHandlers(MAIN_LOOK_ID);
     attachAgentAnimationHandlers(MAIN_LOOK_ID);
     panel.scrollTop = scrollTop;
@@ -1022,9 +1063,10 @@ function renderAgentDetail() {
     panel.scrollTop = scrollTop;
     return;
   }
-  panel.querySelector(".agent-edit").addEventListener("toggle", (e) => {
-    agentEditOpen = e.target.open;
-  });
+  onFoldClick(panel.querySelector(".agent-edit"), (open) => (agentEditOpen = open));
+  // Recorded on the click itself: "toggle" fires later, and the panel may have
+  // been redrawn by then (its own toggle would undo the choice).
+  onFoldClick(panel.querySelector(".agent-reports"), setReportsOpen);
   attachAgentContextsHandlers();
 
   attachAgentRenameHandlers(agent.agentId);

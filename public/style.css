@@ -3657,3 +3657,23 @@ a.pt-tab:hover {
 /* design 21 §10: bundled image or colored figure */
 .starter-choice { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 4px; font-size: 12px; }
 .starter-choice label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+
+/* The 報告 section folds like the editors (the look editors sit below it). */
+.agent-reports > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.agent-reports > summary::-webkit-details-marker {
+  display: none;
+}
+.agent-reports > summary .ctx-title::before {
+  content: "▸";
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.agent-reports[open] > summary .ctx-title::before {
+  content: "▾";
+}
+.agent-reports:not([open]) > summary .ctx-title {
+  margin-bottom: 0;
+}
